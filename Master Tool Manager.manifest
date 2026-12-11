@@ -1,0 +1,13 @@
+{
+  "autodeskProduct": "Fusion",
+  "type": "addin",
+  "id": "2d6f4bcc-c0a5-4d3b-bb9b-31725dcbd0f4",
+  "author": "FaceMill",
+  "description": {
+    "": "Manage machine-loaded CAM tools: reconcile jobs, numbering, two-way library sync, duplicates, replace, compare and where-used index."
+  },
+  "version": "0.1.0",
+  "runOnStartup": true,
+  "supportedOS": "windows|mac",
+  "editEnabled": true
+}

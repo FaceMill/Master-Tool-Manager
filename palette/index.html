@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Master Tool Manager</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <div id="doc-line">Loading…</div>
+    <div id="machine-line"></div>
+  </header>
+  <nav id="tabs">
+    <button data-tab="machines" class="active">Machines</button>
+    <button data-tab="reconcile">Reconcile</button>
+    <button data-tab="numbering">Numbering</button>
+    <button data-tab="sync">Sync</button>
+    <button data-tab="duplicates">Duplicates</button>
+    <button data-tab="replace">Replace</button>
+    <button data-tab="compare">Compare</button>
+    <button data-tab="locator">Where used</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+  <main id="view"></main>
+  <div id="outdated" class="hidden"></div>
+  <div id="revert" class="hidden"></div>
+  <div id="toast" class="hidden"></div>
+  <script src="app.js"></script>
+</body>
+</html>

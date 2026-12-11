@@ -1,0 +1,202 @@
+{
+ "data": [
+  {
+   "BMC": "carbide",
+   "GRADE": "Mill Generic",
+   "description": "5.0mm BEM 2FL Standard",
+   "geometry": {
+    "CSP": false,
+    "DC": 5,
+    "HAND": true,
+    "LB": 18,
+    "LCF": 16,
+    "NOF": 2,
+    "NT": 1,
+    "OAL": 65,
+    "RE": 2.5,
+    "SFDM": 5,
+    "TA": 0,
+    "TP": 0,
+    "shoulder-length": 16,
+    "thread-profile-angle": 60,
+    "tip-diameter": 0,
+    "tip-length": 0,
+    "tip-offset": 0
+   },
+   "guid": "{aac00416-bf6a-4cb1-b8d5-46f4d542cd41}",
+   "holder": {
+    "description": "0.250 x 1.38  End Mill Holder",
+    "guid": "{b1c57333-18f4-420f-b80f-83280499d733}",
+    "product-id": "C40S6-0250",
+    "product-link": "",
+    "segments": [
+     {
+      "height": 1.905,
+      "lower-diameter": 16.256,
+      "upper-diameter": 20.066
+     },
+     {
+      "height": 14.1224,
+      "lower-diameter": 20.066,
+      "upper-diameter": 20.066
+     },
+     {
+      "height": 0.762,
+      "lower-diameter": 62.0268,
+      "upper-diameter": 63.5508
+     },
+     {
+      "height": 3.683,
+      "lower-diameter": 63.5508,
+      "upper-diameter": 63.5508
+     },
+     {
+      "height": 2.0066,
+      "lower-diameter": 63.5508,
+      "upper-diameter": 56.261
+     },
+     {
+      "height": 2.9972,
+      "lower-diameter": 56.261,
+      "upper-diameter": 56.261
+     },
+     {
+      "height": 2.0066,
+      "lower-diameter": 56.261,
+      "upper-diameter": 63.5508
+     },
+     {
+      "height": 3.6322,
+      "lower-diameter": 63.5508,
+      "upper-diameter": 63.5508
+     },
+     {
+      "height": 0.762,
+      "lower-diameter": 63.5508,
+      "upper-diameter": 62.0268
+     },
+     {
+      "height": 3.175,
+      "lower-diameter": 44.45,
+      "upper-diameter": 44.45
+     }
+    ],
+    "type": "holder",
+    "unit": "millimeters",
+    "vendor": "Lyndex"
+   },
+   "post-process": {
+    "break-control": false,
+    "comment": "",
+    "diameter-offset": 1,
+    "length-offset": 1,
+    "live": true,
+    "manual-tool-change": false,
+    "number": 1,
+    "turret": 0
+   },
+   "product-id": "EPD#47090 - 920M - 2 Flute",
+   "product-link": "",
+   "start-values": {
+    "presets": [
+     {
+      "description": "",
+      "f_n": 0.0666668,
+      "f_z": 0.1,
+      "guid": "cc1dd5d1-ec46-ba15-dfc3-b882e86f2fc2",
+      "n": 5000,
+      "n_ramp": 5000,
+      "name": "Default Preset",
+      "tool-coolant": "disabled",
+      "use-stepdown": false,
+      "use-stepover": false,
+      "v_c": 78.53981633974482,
+      "v_f": 1000,
+      "v_f_leadIn": 1000,
+      "v_f_leadOut": 1000,
+      "v_f_plunge": 333.334,
+      "v_f_ramp": 333.334,
+      "v_f_retract": 0
+     }
+    ]
+   },
+   "type": "ball end mill",
+   "unit": "millimeters",
+   "vendor": "GARR TOOL"
+  },
+  {
+   "BMC": "carbide",
+   "GRADE": "Mill Generic",
+   "description": "0.0280\" SEM 2FL Standard",
+   "geometry": {
+    "CSP": false,
+    "DC": 0.028,
+    "HAND": true,
+    "LB": 0.5,
+    "LCF": 0.084,
+    "NOF": 2,
+    "NT": 1,
+    "OAL": 1.5,
+    "RE": 0,
+    "SFDM": 0.125,
+    "TA": 0,
+    "TP": 0,
+    "shoulder-length": 0.089,
+    "thread-profile-angle": 60,
+    "tip-diameter": 0,
+    "tip-length": 0,
+    "tip-offset": 0
+   },
+   "guid": "{0149f9cc-043e-49d2-b4bf-551b23f66b33}",
+   "post-process": {
+    "break-control": false,
+    "comment": "",
+    "diameter-offset": 2,
+    "length-offset": 2,
+    "live": true,
+    "manual-tool-change": false,
+    "number": 2,
+    "turret": 0
+   },
+   "product-id": "EPD#11730 - 220M - 2 Flute",
+   "product-link": "",
+   "shaft": {
+    "segments": [
+     {
+      "height": 0.25,
+      "lower-diameter": 0.028,
+      "upper-diameter": 0.125
+     }
+    ],
+    "type": "shaft"
+   },
+   "start-values": {
+    "presets": [
+     {
+      "description": "",
+      "f_n": 0.00262468,
+      "f_z": 0.00393701,
+      "guid": "62ff28c7-2949-a55b-162e-66b6f751a0e8",
+      "n": 5000,
+      "n_ramp": 5000,
+      "name": "Default Preset",
+      "tool-coolant": "disabled",
+      "use-stepdown": false,
+      "use-stepover": false,
+      "v_c": 36.65191429188092,
+      "v_f": 39.3701,
+      "v_f_leadIn": 39.3701,
+      "v_f_leadOut": 39.3701,
+      "v_f_plunge": 13.1234,
+      "v_f_ramp": 13.1234,
+      "v_f_retract": 0
+     }
+    ]
+   },
+   "type": "flat end mill",
+   "unit": "inches",
+   "vendor": "GARR TOOL"
+  }
+ ],
+ "version": 14
+}

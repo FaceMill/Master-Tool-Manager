@@ -1,0 +1,329 @@
+"""Document tools: read with usage/program order, and the write operations.
+
+Write functions run from the hidden MTM_Apply command's execute handler
+(commands/toolManager/entry.py). Fusion's Undo does not reliably undo them, so
+each apply is snapshotted first and can be reverted with restore().
+"""
+
+import json
+import uuid
+
+import adsk.cam
+import adsk.core
+
+from ..core import tool_model
+from . import common
+
+
+def program_order(cam, setup_names=None):
+    """{operationId: (index, setup name, op name)} in program order."""
+    order = {}
+    i = 0
+    for setup in cam.setups:
+        if setup_names and setup.name not in setup_names:
+            continue
+        for op in setup.allOperations:
+            op = adsk.cam.Operation.cast(op)
+            if op is None:
+                continue
+            order[op.operationId] = (i, setup.name, op.name)
+            i += 1
+    return order
+
+
+def doc_tools(cam, setup_names=None, include_unused=True):
+    """(normalized tools, {key: Tool}) for the document tool library.
+
+    Each tool gets extra fields: first_use (program order index), ops (count),
+    setups (names), operations (names). Keys are "doc:<index>".
+    """
+    lib = cam.documentToolLibrary
+    order = program_order(cam, setup_names)
+    tools, objs = [], {}
+    for i in range(lib.count):
+        t = lib.item(i)
+        raw = common.tool_raw(t)
+        if not raw:
+            continue
+        try:
+            ops = [adsk.cam.Operation.cast(o) for o in lib.operationsByTool(t)]
+        except Exception:
+            ops = []
+        used = [order[o.operationId] for o in ops if o is not None and o.operationId in order]
+        if setup_names and not used:
+            continue
+        if not used and not include_unused:
+            continue
+        key = "doc:%d" % i
+        extra = {
+            "first_use": min(u[0] for u in used) if used else None,
+            "ops": len(used),
+            "setups": sorted({u[1] for u in used}),
+            "operations": [u[2] for u in sorted(used)],
+        }
+        tools.append(tool_model.normalize(raw, key=key, mtm_id=common.mtm_id(t), extra=extra))
+        objs[key] = t
+    return tools, objs
+
+
+def setups(cam):
+    return [s.name for s in cam.setups]
+
+
+# ---------------------------------------------------------------- writes
+def renumber(cam, changes):
+    """changes: [{key, new: {number, length_offset, diameter_offset}}]"""
+    lib = cam.documentToolLibrary
+    tools = {"doc:%d" % i: lib.item(i) for i in range(lib.count)}
+    done, failed = [], []
+    for c in changes:
+        t = tools.get(c["key"])
+        if t is None:
+            failed.append({"key": c["key"], "error": "tool no longer in document"})
+            continue
+        try:
+            n = c["new"]
+            common.set_numbers(t, n.get("number"), n.get("length_offset"), n.get("diameter_offset"))
+            if not lib.update(t, False):
+                raise RuntimeError("DocumentToolLibrary.update returned False")
+            done.append(c["key"])
+        except Exception as e:
+            failed.append({"key": c["key"], "error": str(e)})
+    return {"done": done, "failed": failed}
+
+
+def _preset_name(op):
+    try:
+        return op.toolPreset.name if op.toolPreset else None
+    except Exception:
+        return None
+
+
+def _reassign(op, new_tool, preset_name=None):
+    """Give an operation a new tool, keeping its preset by name. Returns warning or None."""
+    preset_name = preset_name or _preset_name(op)
+    op.tool = new_tool
+    if not preset_name:
+        return None
+    current = _preset_name(op)
+    if current and current.lower() == preset_name.lower():
+        return None  # e.g. the built-in "Default Preset" of a tool without presets
+    try:
+        # itemsByName treats * and ? as wildcards, so confirm the exact name.
+        presets = [p for p in op.tool.presets.itemsByName(preset_name)
+                   if p.name.lower() == preset_name.lower()]
+        if presets:
+            op.toolPreset = presets[0]
+            return None
+    except Exception:
+        pass
+    return "%s: preset '%s' not found on the new tool; default preset used" % (op.name, preset_name)
+
+
+def _guid(tool):
+    return common.tool_raw(tool).get("guid")
+
+
+def _remove_unused(lib, guids):
+    removed = 0
+    for i in range(lib.count - 1, -1, -1):
+        t = lib.item(i)
+        if _guid(t) in guids:
+            try:
+                if not lib.operationsByTool(t):
+                    lib.remove(i)
+                    removed += 1
+            except Exception:
+                pass
+    return removed
+
+
+def replace_tools(cam, mapping, setup_names=None, remove_old=True, tag=True):
+    """Move operations from old document tools to new tools.
+
+    mapping: [(old doc key, new Tool)] -- new Tool may come from a library or the document.
+    Presets are kept by name. Old tools are removed when no operation uses them.
+    """
+    lib = cam.documentToolLibrary
+    tools = {"doc:%d" % i: lib.item(i) for i in range(lib.count)}
+    warnings, moved, old_guids = [], 0, set()
+    for old_key, new_tool in mapping:
+        old = tools.get(old_key)
+        if old is None:
+            warnings.append(old_key + ": tool no longer in document")
+            continue
+        if tag:
+            mid = common.mtm_id(new_tool) or common.mtm_id(old) or uuid.uuid4().hex
+            common.set_mtm_id(new_tool, mid)
+        ops = [adsk.cam.Operation.cast(o) for o in lib.operationsByTool(old)]
+        for op in ops:
+            if op is None:
+                continue
+            if setup_names and op.parentSetup.name not in setup_names:
+                continue
+            w = _reassign(op, new_tool)
+            moved += 1
+            if w:
+                warnings.append(w)
+        if not ops:
+            lib.add(new_tool)
+        old_guids.add(_guid(old))
+    removed = _remove_unused(lib, old_guids) if remove_old else 0
+    return {"moved": moved, "removed": removed, "warnings": warnings}
+
+
+def outdated_operations(cam):
+    out = []
+    for op in cam.allOperations:
+        op = adsk.cam.Operation.cast(op)
+        if op is not None and not op.isToolpathValid:
+            out.append(op)
+    return out
+
+
+def regenerate(cam, ops=None):
+    coll = adsk.core.ObjectCollection.create()
+    for op in ops or outdated_operations(cam):
+        coll.add(op)
+    if coll.count:
+        cam.generateToolpath(coll)
+    return coll.count
+
+
+# ---------------------------------------------------------------- revert
+# Ctrl-Z is not reliable for these edits: every DocumentToolLibrary.update is a
+# separate undo step, and undo reverts the operations' copy of a tool but not the
+# document tool library entry, leaving the two out of step (verified in Fusion
+# build 2707). So each apply records this snapshot first and Revert restores it.
+
+def _op_id(op, i):
+    return {"index": i, "name": op.name, "setup": op.parentSetup.name if op.parentSetup else ""}
+
+
+def _param_value(p):
+    """Evaluated value of a CAM parameter (falls back to its expression)."""
+    try:
+        v = p.value.value
+        if isinstance(v, float):
+            v = round(v, 9)
+        if isinstance(v, (int, float, str, bool)) or v is None:
+            return v
+    except Exception:
+        pass
+    return p.expression
+
+
+def snapshot(cam):
+    lib = cam.documentToolLibrary
+    tools = []
+    for i in range(lib.count):
+        t = lib.item(i)
+        params = list(t.parameters)
+        tools.append({"guid": _guid(t), "json": t.toJson(), "mtm_id": common.mtm_id(t),
+                      "params": {p.name: p.expression for p in params},
+                      "values": {p.name: _param_value(p) for p in params}})
+    ops = []
+    for i, op in enumerate(cam.allOperations):
+        op = adsk.cam.Operation.cast(op)
+        if op is None:
+            continue
+        try:
+            ops.append(dict(_op_id(op, i), tool=_guid(op.tool), preset=_preset_name(op)))
+        except Exception:
+            pass
+    return {"tools": tools, "ops": ops}
+
+
+def fingerprint(snap):
+    """What a snapshot says about the document, for 'has it changed since?' checks."""
+    # Compare evaluated values, not expressions: after a command finishes Fusion
+    # may rewrite an expression (e.g. an offset of '4' becomes 'tool_number')
+    # without changing its value.
+    tools = sorted((t["guid"] or "", json.dumps(t.get("values", t["params"]), sort_keys=True, default=str))
+                   for t in snap["tools"])
+    ops = [(o["index"], o["name"], o["tool"], o["preset"]) for o in snap["ops"]]
+    return json.dumps([tools, ops])
+
+
+def _live_ops(cam):
+    out = {}
+    for i, op in enumerate(cam.allOperations):
+        op = adsk.cam.Operation.cast(op)
+        if op is not None:
+            out[(i, op.name)] = op
+    return out
+
+
+def _live_groups(lib):
+    """{guid: [Tool, ...]} -- several document tools can share a guid."""
+    out = {}
+    for i in range(lib.count):
+        t = lib.item(i)
+        out.setdefault(_guid(t), []).append(t)
+    return out
+
+
+def restore(cam, snap, after=None):
+    """Put the document tool library and operation tools back to a snapshot.
+
+    after: the snapshot taken right after the apply. Only tools the apply added
+    (present in `after`, absent from `snap`) are removed, and only if unused.
+    """
+    lib = cam.documentToolLibrary
+    warnings, restored, readded = [], 0, 0
+
+    want = {}
+    for st in snap["tools"]:
+        want.setdefault(st["guid"], []).append(st)
+    live = _live_groups(lib)
+    for guid, entries in want.items():
+        tools = live.get(guid, [])
+        # pair snapshot entries with live tools of the same guid, in order
+        for st, t in zip(entries, tools):
+            changed = False
+            for p in t.parameters:
+                old = st["params"].get(p.name)
+                if old is not None and p.expression != old:
+                    try:
+                        p.expression = old
+                        changed = True
+                    except Exception:
+                        pass
+            if changed:
+                if lib.update(t, False):
+                    restored += 1
+                else:
+                    warnings.append("Could not restore " + st["params"].get("tool_description", guid or "?"))
+        for st in entries[len(tools):]:
+            t = adsk.cam.Tool.createFromJson(st["json"])
+            if st.get("mtm_id"):
+                common.set_mtm_id(t, st["mtm_id"])
+            lib.add(t)
+            readded += 1
+
+    live = _live_groups(lib)
+    ops = _live_ops(cam)
+    moved = 0
+    for so in snap["ops"]:
+        op = ops.get((so["index"], so["name"]))
+        if op is None:
+            warnings.append("%s / %s: operation not found" % (so["setup"], so["name"]))
+            continue
+        targets = live.get(so["tool"])
+        if not targets:
+            warnings.append("%s: original tool not found" % so["name"])
+            continue
+        if _guid(op.tool) != so["tool"] or _preset_name(op) != so["preset"]:
+            w = _reassign(op, targets[0], so["preset"])
+            moved += 1
+            if w:
+                warnings.append(w)
+
+    removed = 0
+    if after is not None:
+        before = {st["guid"] for st in snap["tools"]}
+        added = {st["guid"] for st in after["tools"]} - before
+        if added:
+            removed = _remove_unused(lib, added)
+    return {"restored": restored, "readded": readded, "moved": moved, "removed": removed,
+            "warnings": warnings}
