@@ -104,6 +104,15 @@ class RouterFlows(unittest.TestCase):
         self.assertEqual({o._preset for o in self.ops[1:3]}, {"Alu"})
         self.assertEqual(self.ops[1].guid, self.ops[2].guid)
 
+    def test_merge_duplicate_with_unused_copy(self):
+        # the copy being merged away has no operations; the survivor is already in the document
+        self.ops[2].guid = "{doc-0}"
+        self.call("applyDuplicates", target="doc", groups=[{"survivor": "doc:0", "others": ["doc:1"]}])
+        self.assertNotIn("error", self.applied[-1])
+        guids = [t.raw["guid"] for t in self.cam.documentToolLibrary.tools]
+        self.assertEqual(guids.count("{doc-0}"), 1)
+        self.assertNotIn("{doc-1}", guids)
+
     def test_sync_library_to_document(self):
         prev = self.call("syncPreview")
         row = next(x for x in prev["rows"] if x["doc"]["description"].endswith("#0"))
@@ -233,6 +242,21 @@ class RouterFlows(unittest.TestCase):
         self.assertEqual(res["readded"], 1)
         self.assertEqual(dl.count, 4)
         self.assertIn("tagged-copy", [common.mtm_id(t) for t in dl.tools])
+
+    def test_library_reads_are_cached_for_previews(self):
+        numbers = lambda: sorted(t["number"] for t in self.call("machineView")["rows"])
+        self.assertEqual(numbers(), [1, 2, 4])
+        # the library is edited outside the add-in: previews keep the recent read until Re-check
+        self.libs.store[LIB_URL].tools.append(F.Tool(raw_tool(dc=20, number=5)))
+        self.assertEqual(numbers(), [1, 2, 4])
+        self.call("recheck")
+        self.assertEqual(numbers(), [1, 2, 4, 5])
+
+    def test_library_write_drops_cached_read(self):
+        before = len(self.call("machineView")["rows"])
+        new_row = next(x for x in self.call("syncPreview")["rows"] if x["lib"] is None)
+        self.call("applySync", direction="toLib", items=[{"doc": new_row["doc"]["key"], "lib": None}])
+        self.assertEqual(len(self.call("machineView")["rows"]), before + 1)
 
     def test_sync_to_library_refuses_two_tools_for_one_target(self):
         prev = self.call("syncPreview")

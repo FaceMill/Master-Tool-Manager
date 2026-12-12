@@ -32,7 +32,21 @@ tr.identical td:first-child { border-left: 4px solid #2e9d44; }
 ul.plain { margin: 2px 0; padding-left: 16px; }
 #toast { position: fixed; left: 8px; right: 8px; bottom: 8px; padding: 8px 10px; background: #2b3a4a; color: #fff; border-radius: 4px; white-space: pre-wrap; }
 #toast.error { background: #a52a2a; }
-#outdated, #revert { position: fixed; right: 8px; top: 8px; background: #fff3cd; border: 1px solid #e0c060; padding: 4px 8px; border-radius: 4px; }
+#banners { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 10px; }
+#outdated, #revert { margin-top: 6px; background: #fff3cd; border: 1px solid #e0c060; padding: 4px 8px; border-radius: 4px; }
 .hidden { display: none; }
 .scroll { max-height: 340px; overflow: auto; }
-#revert { top: 44px; background: #e8f0fe; border-color: #8ab4f8; }
+#revert { background: #e8f0fe; border-color: #8ab4f8; }
+nav button.gear { margin-left: auto; font-size: 14px; padding: 2px 7px; }
+.seg { display: inline-flex; border: 1px solid #8796a8; border-radius: 3px; overflow: hidden; margin: 2px 0 8px; }
+.seg button { border: 0; border-right: 1px solid #c5ccd6; background: #fff; padding: 4px 9px; font-size: 12px; cursor: pointer; }
+.seg button:last-child { border-right: 0; }
+.seg button.active { background: #0a6fd6; color: #fff; }
+details > summary { cursor: pointer; }
+details.section { margin: 10px 0; }
+details.section > summary { list-style-position: inside; }
+details.section > summary h3 { display: inline; }
+h3.step, .step { margin: 14px 0 6px; font-size: 13px; }
+.badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; font-size: 11px; font-weight: 600; background: #eee; color: #555; }
+.badge.ok { background: #dff3e3; color: #1d6b2e; }
+.badge.todo { background: #fde8cc; color: #8a4b00; }

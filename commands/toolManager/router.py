@@ -77,7 +77,7 @@ class Router:
         return m
 
     def loaded(self, m):
-        return libraries.library_tools(m["library_url"])
+        return libraries.library_tools(m["library_url"], cached=True)
 
     def doc_info(self):
         doc = app.activeDocument
@@ -127,7 +127,14 @@ class Router:
         return self.doc_info()
 
     def a_libraries(self, refresh=True):
+        if refresh:
+            libraries.forget()
         return libraries.list_libraries(refresh=refresh)
+
+    def a_recheck(self):
+        """Forget cached library reads, e.g. after editing a library in Fusion's Tool Library."""
+        libraries.forget()
+        return True
 
     def a_saveOptions(self, match=None, renumber=None):
         if match:
@@ -208,7 +215,7 @@ class Router:
                 "machine": m["name"] if m else None,
                 "offsets": offsets.describe(rule),
             }
-        tools = libraries.library_tools(url)
+        tools = libraries.library_tools(url, cached=True)
         rule = self.offsets_rule(self.machine_for_library(url))
         conflicts = [{"kind": "number_shared", "number": n,
                       "message": "T%d is used %d times in this library" % (n, len(ks)), "keys": ks}
@@ -250,7 +257,7 @@ class Router:
         url = self._lib_url(url, machine_id)
         from ...core import identity
         doc_tools, _ = document.doc_tools(self.cam())
-        lib_tools = libraries.library_tools(url)
+        lib_tools = libraries.library_tools(url, cached=True)
         pairs, _ = identity.match_tools(doc_tools, lib_tools, self.opts(self.machine_for_library(url)),
                                         one_to_one=False)
         rows = [{
@@ -311,7 +318,7 @@ class Router:
 
     # ------------------------------------------------------------ duplicates
     def a_duplicatesPreview(self, target="doc", url=None):
-        tools = document.doc_tools(self.cam())[0] if target == "doc" else libraries.library_tools(url)
+        tools = document.doc_tools(self.cam())[0] if target == "doc" else libraries.library_tools(url, cached=True)
         return {"groups": duplicates.find_duplicates(tools, self.opts())}
 
     def a_applyDuplicates(self, target, groups, url=None):
@@ -330,7 +337,7 @@ class Router:
         doc_tools, _ = document.doc_tools(self.cam())
         out = {"doc": [tool_model.summary(t) for t in doc_tools], "lib": []}
         if url:
-            out["lib"] = [tool_model.summary(t) for t in libraries.library_tools(url)]
+            out["lib"] = [tool_model.summary(t) for t in libraries.library_tools(url, cached=True)]
         return out
 
     def a_applyReplace(self, fromKey, to, setups=None):
@@ -376,7 +383,7 @@ class Router:
                         return document.doc_tools(cam)[0]
             raise UserError("Document %s is not open or has no Manufacture data." % ref)
         if kind == "library":
-            return libraries.library_tools(ref)
+            return libraries.library_tools(ref, cached=True)
         if kind == "file":
             return libraries.tools_from_json_file(ref)
         if kind == "version":
@@ -494,14 +501,15 @@ class Router:
         elif kind == "merge":
             objs = {"doc:%d" % i: lib.item(i) for i in range(lib.count)}
             mapping = [(o, objs[g["survivor"]]) for g in p["groups"] for o in g["others"]]
-            res = document.replace_tools(cam, mapping, tag=False)
+            res = document.replace_tools(cam, mapping, tag=False, new_in_doc=True)
         elif kind == "replace":
             to = p["to"]
             if to["source"] == "doc":
                 new = lib.item(int(to["key"].split(":")[1]))
             else:
                 new = libraries.load(to["url"]).item(libraries.index_of(to["key"]))
-            res = document.replace_tools(cam, [(p["from"], new)], setup_names=p["setups"])
+            res = document.replace_tools(cam, [(p["from"], new)], setup_names=p["setups"],
+                                         new_in_doc=to["source"] == "doc")
         else:
             raise RuntimeError("Unknown apply kind " + kind)
         try:

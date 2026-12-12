@@ -147,6 +147,11 @@ class DocumentToolLibrary(ToolLibrary):
         super().__init__(tools)
         self.cam = cam
 
+    def add(self, t):
+        if any(x.raw == t.raw and x.attrs == t.attrs for x in self.tools):
+            raise RuntimeError("3 : Document already contains tool")    # as Fusion does
+        return super().add(t)
+
     def operationsByTool(self, t):
         if not any(x.raw["guid"] == t.raw["guid"] for x in self.tools):
             raise RuntimeError("tool not in document")

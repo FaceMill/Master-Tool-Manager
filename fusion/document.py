@@ -138,10 +138,12 @@ def _remove_unused(lib, guids):
     return removed
 
 
-def replace_tools(cam, mapping, setup_names=None, remove_old=True, tag=True):
+def replace_tools(cam, mapping, setup_names=None, remove_old=True, tag=True, new_in_doc=False):
     """Move operations from old document tools to new tools.
 
     mapping: [(old doc key, new Tool)] -- new Tool may come from a library or the document.
+    new_in_doc: the new tools are already document tools (merging duplicates, or
+    replacing with another document tool), so they are never added again.
     Presets are kept by name. Old tools are removed when no operation uses them.
     """
     lib = cam.documentToolLibrary
@@ -165,7 +167,10 @@ def replace_tools(cam, mapping, setup_names=None, remove_old=True, tag=True):
             moved += 1
             if w:
                 warnings.append(w)
-        if not ops:
+        # An unused old tool still needs its replacement in the document, unless the
+        # replacement is already there: Fusion refuses to add it twice
+        # ("Document already contains tool").
+        if not ops and not new_in_doc:
             lib.add(new_tool)
         old_guids.add(_guid(old))
     removed = _remove_unused(lib, old_guids) if remove_old else 0

@@ -2,7 +2,7 @@
  * Promise in Fusion's Qt browser) and receives pushes via fusionJavaScriptHandler. */
 "use strict";
 
-const S = { settings: null, libraries: [], doc: null, index: null, tab: "machines" };
+const S = { settings: null, libraries: [], doc: null, index: null, tab: null };
 
 // ------------------------------------------------------------------ plumbing
 function waitForAdsk() {
@@ -65,7 +65,26 @@ async function busy(btn, fn) {
   finally { if (btn) { btn.disabled = false; btn.textContent = label; } }
 }
 
-function view(...kids) { const v = $("#view"); v.replaceChildren(...kids.flat()); }
+// Renderers draw into the Tools tab's sub-panel when it exists, otherwise into the main view.
+function view(...kids) { const v = $("#sub") || $("#view"); v.replaceChildren(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false)); }
+// Each render bumps S.gen; a renderer that awaited the add-in checks this before drawing,
+// so a slow reply can't draw over a tab the user has since left.
+const stale = (gen) => gen !== S.gen;
+function go(tab) { S.tab = tab; render(); }
+
+// Fill a section with the result of an async call; errors show in place instead of as a toast.
+async function fill(el, fn) {
+  el.replaceChildren(h("div", { class: "muted" }, "Working…"));
+  try { el.replaceChildren(...[await fn()].flat().filter((x) => x)); }
+  catch (e) { el.replaceChildren(h("div", { class: "box warn" }, e.message || String(e))); }
+}
+
+// A numbered step heading with a status badge that can be updated later.
+function step(title) {
+  const badge = h("span", { class: "badge" }, "…");
+  return { el: h("h3", { class: "step" }, title, badge),
+    set(text, ok) { badge.textContent = text; badge.className = "badge " + (ok ? "ok" : "todo"); } };
+}
 
 // ------------------------------------------------------------------ shared widgets
 const OFFSET_MODES = [["match", "H and D = T"], ["fixed", "Fixed offset from T"],
@@ -121,7 +140,7 @@ function toolCell(t) {
 }
 
 function whereUsedBtn(t) {
-  return h("button", { class: "btn small", onclick: () => { S.tab = "locator"; S.locate = t; render(); } }, "Where used");
+  return h("button", { class: "btn small", onclick: () => { S.locate = t; go("locator"); } }, "Where used");
 }
 
 function needDoc() {
@@ -145,17 +164,21 @@ function renderHeader() {
   } else o.classList.add("hidden");
 }
 
-document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => { S.tab = b.dataset.tab; render(); }));
+document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => {
+  if (b.dataset.tab === "settings" && S.tab !== "settings") S.prevTab = S.tab;
+  go(b.dataset.tab);
+}));
 
 function render() {
   if (!S.settings) {
     view(h("div", { class: "box warn" }, S.bootError ? "Could not start: " + S.bootError + " (close and reopen the palette to retry)" : "Loading…"));
     return;
   }
+  if (!S.tab) S.tab = S.doc && S.doc.hasCam && machine() ? "job" : "machine";
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === S.tab));
-  ({ machines: renderMachines, reconcile: renderReconcile, numbering: renderNumbering, sync: renderSync,
-     duplicates: renderDuplicates, replace: renderReplace, compare: renderCompare, locator: renderLocator,
-     settings: renderSettings })[S.tab]();
+  $("#view").replaceChildren();
+  S.gen = (S.gen || 0) + 1;
+  ({ job: renderJob, machine: renderMachines, tools: renderTools, locator: renderLocator, settings: renderSettings })[S.tab]();
 }
 
 async function onApplied(d) {
@@ -217,7 +240,13 @@ async function renderMachines() {
     return h("div", { class: "box" },
       h("h3", {}, mm.id ? "Edit machine" : "Add machine"),
       h("div", { class: "row" }, h("label", {}, "Name ", h("input", { type: "text", id: "m-name", value: mm.name }))),
-      h("div", { class: "row" }, "Loaded-tools library ", libSelect("m-lib", mm.library_url, { writableOnly: true })),
+      h("div", { class: "row" }, "Loaded-tools library ", libSelect("m-lib", mm.library_url, { writableOnly: true }),
+        h("button", { class: "btn small", title: "Re-read the library list after creating a library in Fusion",
+          onclick: (e) => busy(e.target, async () => {
+            const v = $("#m-lib").value;
+            S.libraries = await call("libraries");
+            $("#m-lib").replaceWith(libSelect("m-lib", v, { writableOnly: true }));
+          }) }, "↻ Refresh list")),
       h("div", { class: "row" }, h("label", {}, "Pockets ", h("input", { type: "number", id: "m-pockets", min: 1, value: mm.pockets || "" })),
         docMachines.filter((x) => x.pockets).map((x) => h("button", { class: "btn small", onclick: () => { $("#m-pockets").value = x.pockets; } },
           `Use ${x.name} (${x.pockets})`))),
@@ -243,14 +272,19 @@ async function renderMachines() {
     h("select", { onchange: (e) => busy(null, async () => { S.settings = await call("setActiveMachine", { id: e.target.value }); renderHeader(); render(); }) },
       (S.settings.machines || []).map((x) => h("option", { value: x.id, selected: m && x.id === m.id }, x.name))),
     h("button", { class: "btn small", onclick: () => { S.editing = "new"; render(); } }, "Add machine"),
-    m ? h("button", { class: "btn small", onclick: () => { S.editing = "edit"; render(); } }, "Edit") : null,
-    h("button", { class: "btn small", onclick: (e) => busy(e.target, async () => { S.libraries = await call("libraries"); toast("Library list refreshed"); render(); }) }, "Refresh libraries"));
+    m ? h("button", { class: "btn small", onclick: () => { S.editing = "edit"; render(); } }, "Edit machine") : null);
 
-  if (!m || S.editing === "new") return view(m ? top : null, form(null));
+  if (!m) return view(h("div", { class: "box" }, h("h3", {}, "Welcome"),
+      "Start by adding a machine. Each machine has a ", h("b", {}, "loaded-tools library"),
+      ": an ordinary Fusion tool library listing what is in its tool changer, with each tool's T-number set to its pocket. ",
+      "Once a machine is set up, the Job tab checks any CAM document against it."), form(null));
+  if (S.editing === "new") return view(top, form(null));
   if (S.editing === "edit") return view(top, form(m));
   view(top, h("div", { class: "muted" }, "Loading loaded tools…"));
+  const gen = S.gen;
   await busy(null, async () => {
     const r = await call("machineView", { machine_id: m.id });
+    if (stale(gen)) return;
     const notes = [];
     if (r.empty.length) notes.push(h("div", {}, `Empty pockets: ${r.empty.map(T).join(", ")}`));
     if (r.over.length) notes.push(h("div", { class: "warn" }, `Above pocket count: ${r.over.map(T).join(", ")}`));
@@ -269,18 +303,66 @@ async function renderMachines() {
   });
 }
 
-// ------------------------------------------------------------------ Reconcile
-function renderReconcile() {
-  const nd = needDoc(); if (nd) return view(nd);
+// ------------------------------------------------------------------ Job
+// One screen for getting a job ready: check against the machine, fix numbers, sync the library.
+function renderJob() {
+  if (!S.doc || !S.doc.hasCam) {
+    return view(h("div", { class: "box warn" }, "Open a document with Manufacture setups to check it against a machine."));
+  }
   const m = machine();
-  if (!m) return view(h("div", { class: "box warn" }, "Add a machine on the Machines tab first."));
-  const out = h("div", {});
-  view(h("div", { class: "muted" }, `Checks this job against what is loaded in ${m.name}. Tools match on cutter + holder + length below holder.`),
-    setupChecks("rc-setups"),
-    h("div", { class: "row" }, h("button", { class: "btn primary", onclick: (e) => busy(e.target, async () => {
-      const r = await call("reconcile", { machine_id: m.id, setups: checkedValues("rc-setups") });
-      out.replaceChildren(...reconcileView(r));
-    }) }, "Reconcile")), out);
+  if (!m) {
+    return view(h("div", { class: "box warn" }, "Add a machine first, so the job can be checked against what is loaded in it. ",
+      h("button", { class: "btn small primary", onclick: () => go("machine") }, "Set up a machine")));
+  }
+  const all = S.doc.setups || [];
+  const setups = setupChecks("jb-setups");
+  // keep the user's unticked setups across refreshes of the same document
+  const off = S.jobOff && S.jobOff.doc === S.doc.name ? S.jobOff.names : [];
+  if (off.length < all.length) setups.querySelectorAll("input").forEach((c) => { if (off.includes(c.value)) c.checked = false; });
+  const setupSum = h("summary", { class: "muted" }, `Setups: all ${all.length}`);
+  const s1 = step(`1. Tools in ${m.name}`), rc = h("div", {});
+  const s2 = step("2. Tool numbers"), nb = h("div", {});
+  const s3 = step("3. Sync with loaded library"), sy = h("div", {});
+
+  const runReconcile = () => fill(rc, async () => {
+    const chosen = checkedValues("jb-setups");
+    S.jobOff = { doc: S.doc.name, names: all.filter((x) => !chosen.includes(x)) };
+    setupSum.textContent = chosen.length === all.length ? `Setups: all ${all.length}` : `Setups: ${chosen.length} of ${all.length}`;
+    const r = await call("reconcile", { machine_id: m.id, setups: chosen });
+    const total = Object.values(r.counts).reduce((a, b) => a + b, 0);
+    const todo = total - (r.counts.loaded || 0);
+    s1.set(todo ? `${todo} need attention` : "✓ all loaded", !todo);
+    return reconcileView(r);
+  });
+  const runNumbering = () => fill(nb, async () => {
+    const args = { target: "doc", machine_id: m.id, useMachine: true };
+    const r = await call("numberingPreview", args);
+    s2.set(r.changes.length ? `${r.changes.length} to change` : "✓ correct", !r.changes.length);
+    return numberingView(r, args, { conflicts: false });
+  });
+  let synced = false;
+  const runSync = () => { synced = true; return fill(sy, async () => {
+    const r = await call("syncPreview", { url: m.library_url });
+    const pull = r.rows.filter((x) => x.lib && x.status === "differs").length;
+    const push = r.rows.filter((x) => x.status !== "identical").length;
+    s3.set(pull || push ? `${pull} to pull · ${push} to push` : "✓ in sync", !(pull || push));
+    return syncView(r);
+  }); };
+
+  setups.addEventListener("change", runReconcile);
+  const syncBox = h("details", { class: "section", open: S.syncOpen || null,
+    ontoggle: (e) => { S.syncOpen = e.target.open; if (e.target.open && !synced) runSync(); } },
+    h("summary", {}, s3.el), h("div", { class: "muted" }, "Pull library changes into the document, or add the job's new tools to the loaded library once they are in the machine."), sy);
+  s3.set("click to check", false);
+
+  const recheck = h("button", { class: "btn small", title: "Read the loaded library again, e.g. after editing it in Fusion's Tool Library",
+    onclick: (e) => busy(e.target, async () => { await call("recheck"); render(); }) }, "↻ Re-check");
+  view(h("div", { class: "row" }, h("details", {}, setupSum, setups), h("span", { style: "margin-left:auto" }, recheck)),
+    s1.el, h("div", { class: "muted" }, "Tools match on cutter + holder + length below holder."), rc,
+    s2.el, nb, syncBox);
+  runReconcile();
+  runNumbering();
+  if (S.syncOpen) runSync();
 }
 
 function reconcileView(r) {
@@ -300,39 +382,26 @@ function reconcileView(r) {
       p.load.length ? h("div", {}, h("b", {}, "Load: "), p.load.map((x) => `${x.tool.description} → T${x.pocket}`).join(", ")) : null,
       p.shortfall ? h("div", { class: "warn" }, `Still ${p.shortfall} pocket(s) short — only Permanent tools remain.`) : null));
   }
-  kids.push(h("div", { class: "row" },
-    h("button", { class: "btn", onclick: () => { S.tab = "numbering"; S.numTarget = "doc"; S.autoPreview = true; render(); } }, "Renumber document to machine…"),
-    h("button", { class: "btn", onclick: () => { S.tab = "sync"; render(); } }, "Sync with loaded library…")));
   return kids;
 }
 
-// ------------------------------------------------------------------ Numbering
-function renderNumbering() {
-  const target = S.numTarget || "doc";
-  const m = machine();
+// ------------------------------------------------------------------ Renumber library (Tools tab)
+function renderLibNumbering() {
   const out = h("div", {});
-  const preview = async (btn) => busy(btn, async () => {
-    const args = target === "doc" ? { target, machine_id: m && m.id, useMachine: $("#nb-usem") ? $("#nb-usem").checked : false }
-      : { target, url: $("#nb-lib").value };
-    if (target === "library" && !args.url) throw new Error("Choose a library.");
-    const r = await call("numberingPreview", args);
-    out.replaceChildren(...numberingView(r, args));
-  });
-  view(h("div", { class: "row" }, "Renumber ",
-      h("label", {}, h("input", { type: "radio", name: "nbt", checked: target === "doc", onchange: () => { S.numTarget = "doc"; render(); } }), "this document"),
-      h("label", {}, h("input", { type: "radio", name: "nbt", checked: target === "library", onchange: () => { S.numTarget = "library"; render(); } }), "a library")),
-    target === "doc" ? [needDoc(),
-      h("div", { class: "row" }, h("label", {}, h("input", { type: "checkbox", id: "nb-usem", checked: !!m, disabled: !m }), m ? `Use ${m.name}'s loaded tool numbers` : "No machine set up")),
-      h("div", { class: "muted" }, "Loaded tools keep their pocket number; other tools get the next free number in the order the program uses them.")]
-      : [h("div", { class: "row" }, libSelect("nb-lib", S.numLib, { writableOnly: true })), h("div", { class: "muted" }, "Closes gaps: numbers tools 1…n in their current order.")],
-    h("div", { class: "row" }, h("button", { class: "btn primary", id: "nb-prev", onclick: (e) => preview(e.target) }, "Preview")), out);
-  if (S.autoPreview) { S.autoPreview = false; preview($("#nb-prev")); }
+  view(h("div", { class: "muted" }, "Closes gaps in a library: numbers its tools 1…n in their current order and fixes H/D that break the machine's offset rule. To renumber a document, use the Job tab."),
+    h("div", { class: "row" }, libSelect("nb-lib", S.numLib, { writableOnly: true }),
+      h("button", { class: "btn primary", onclick: (e) => busy(e.target, async () => {
+        const args = { target: "library", url: (S.numLib = $("#nb-lib").value) };
+        if (!args.url) throw new Error("Choose a library.");
+        const r = await call("numberingPreview", args);
+        out.replaceChildren(...numberingView(r, args));
+      }) }, "Preview")), out);
 }
 
-function numberingView(r, args) {
+function numberingView(r, args, { conflicts = true } = {}) {
   const kids = [];
   if (r.offsets) kids.push(h("div", { class: "muted" }, `Offset rule: ${r.offsets}`));
-  if (r.conflicts.length) kids.push(h("h3", {}, "Problems found"), h("ul", { class: "plain warn" }, r.conflicts.map((c) => h("li", {}, c.message))));
+  if (conflicts && r.conflicts.length) kids.push(h("h3", {}, "Problems found"), h("ul", { class: "plain warn" }, r.conflicts.map((c) => h("li", {}, c.message))));
   if (!r.changes.length) { kids.push(h("div", { class: "box" }, "Numbers are already correct — nothing to change.")); return kids; }
   kids.push(h("h3", {}, `${r.changes.length} change(s)`), h("table", { id: "nb-table" },
     h("tr", {}, ["", "Tool", "Now (T/H/D)", "New (T/H/D)", "Why"].map((x) => h("th", {}, x))),
@@ -350,20 +419,7 @@ function numberingView(r, args) {
   return kids;
 }
 
-// ------------------------------------------------------------------ Sync
-function renderSync() {
-  const nd = needDoc(); if (nd) return view(nd);
-  const m = machine();
-  const out = h("div", {});
-  view(h("div", { class: "row" }, "Library ", libSelect("sy-lib", S.syncLib || (m && m.library_url))),
-    h("div", { class: "row" }, h("button", { class: "btn primary", onclick: (e) => busy(e.target, async () => {
-      S.syncLib = $("#sy-lib").value;
-      if (!S.syncLib) throw new Error("Choose a library.");
-      const r = await call("syncPreview", { url: S.syncLib });
-      out.replaceChildren(...syncView(r));
-    }) }, "Compare document ↔ library")), out);
-}
-
+// ------------------------------------------------------------------ Sync (inside Job)
 function syncView(r) {
   const toDoc = r.rows.filter((x) => x.lib && x.status === "differs");
   const toLib = r.rows.filter((x) => x.status !== "identical");
@@ -400,6 +456,19 @@ function syncView(r) {
       toast(`${res.updated} updated, ${res.added} added.\nBackup: ${res.backup}` + (res.warnings.length ? "\n" + res.warnings.join("\n") : ""), res.warnings.length > 0);
     }) }, "Update library") : null);
   return kids;
+}
+
+// ------------------------------------------------------------------ Tools tab
+const TOOLS_SUBS = [["duplicates", "Duplicates", () => renderDuplicates()], ["replace", "Replace a tool", () => renderReplace()],
+  ["compare", "Compare", () => renderCompare()], ["libnum", "Renumber library", () => renderLibNumbering()]];
+
+function renderTools() {
+  const cur = TOOLS_SUBS.find((x) => x[0] === S.toolsSub) || TOOLS_SUBS[0];
+  $("#view").replaceChildren(
+    h("div", { class: "seg" }, TOOLS_SUBS.map(([k, label]) =>
+      h("button", { class: k === cur[0] ? "active" : "", onclick: () => { S.toolsSub = k; render(); } }, label))),
+    h("div", { id: "sub" }));
+  cur[2]();
 }
 
 // ------------------------------------------------------------------ Duplicates
@@ -474,8 +543,9 @@ function replaceView(r) {
 // ------------------------------------------------------------------ Compare
 async function renderCompare() {
   view(h("div", { class: "muted" }, "Loading…"));
+  const gen = S.gen;
   const src = await busy(null, () => call("compareSources"));
-  if (!src) return;
+  if (!src || stale(gen)) return;
   const last = src.last || {};
   const side = (id, def) => {
     const kind = h("select", { id: id + "-kind", onchange: () => refSel() },
@@ -523,8 +593,9 @@ function compareView(r) {
 // ------------------------------------------------------------------ Where used
 async function renderLocator() {
   view(h("div", { class: "muted" }, "Loading…"));
+  const gen = S.gen;
   const p = await busy(null, () => call("projects"));
-  if (!p) return;
+  if (!p || stale(gen)) return;
   const chosen = new Set(p.chosen.map((x) => x.id));
   const st = p.stats;
   const results = h("div", {});
@@ -541,8 +612,8 @@ async function renderLocator() {
           h("td", {}, h("button", { class: "btn small", onclick: (e) => busy(e.target, () => call("openFile", { file_id: f.file_id })) }, "Open"))))));
   };
   view(
-    h("div", { class: "box" },
-      h("div", {}, `Index: ${st.files} file(s), ${st.tools} distinct tool(s)` + (st.last_indexed ? `, last run ${new Date(st.last_indexed * 1000).toLocaleString()}` : "")),
+    h("details", { class: "box", open: st.files ? null : true },
+      h("summary", {}, `Index: ${st.files} file(s), ${st.tools} distinct tool(s)` + (st.last_indexed ? `, last run ${new Date(st.last_indexed * 1000).toLocaleString()}` : "")),
       h("div", { class: "muted" }, "Documents are also indexed automatically whenever you save them."),
       h("h3", {}, "Projects to scan"),
       h("div", { class: "scroll", id: "lc-projects" }, p.all.map((x) => h("div", {}, h("label", {}, h("input", { type: "checkbox", value: x.id, "data-name": x.name, checked: chosen.has(x.id) }), x.name)))),
@@ -556,7 +627,7 @@ async function renderLocator() {
         }) }, "Save & index changed files"),
         h("button", { class: "btn", onclick: (e) => busy(e.target, async () => { const r = await call("runIndex", { force: true }); toast(`Re-indexed ${r.indexed} file(s)`); renderLocator(); }) }, "Re-index all"),
         h("button", { class: "btn", onclick: (e) => busy(e.target, async () => { await call("indexActive"); toast("Active document indexed"); renderLocator(); }) }, "Index this document"))),
-    S.locate ? null : h("div", { class: "muted" }, "Click “Where used” on any tool (Machines, Duplicates, Compare) to see the files that use it."),
+    S.locate ? null : h("div", { class: "muted" }, "Click “Where used” next to any tool (Machine tab, Duplicates, Compare) to see the files that use it."),
     results);
   if (S.locate) { const t = S.locate; S.locate = null; busy(null, () => locate(t)); }
 }
@@ -568,19 +639,21 @@ function renderSettings() {
       h("h3", {}, "Tool matching"),
       h("div", {}, h("label", {}, h("input", { type: "checkbox", id: "st-asm", checked: m.match_assembly }), "Holder and length below holder must match (assembly match)")),
       h("div", { class: "row" }, h("label", {}, "Stick-out tolerance (mm) ", h("input", { type: "number", id: "st-tol", step: "0.01", min: "0", value: m.stickout_tol }))),
+      h("div", { class: "muted" }, "H/D offset rules are set per machine: Machine tab → Edit machine.")),
+    h("details", { class: "box" }, h("summary", {}, "Advanced"),
       h("div", {}, h("label", {}, h("input", { type: "checkbox", id: "st-desc", checked: m.use_description }), "Fall back to matching by description")),
       h("div", {}, h("label", {}, h("input", { type: "checkbox", id: "st-num", checked: m.compare_numbers }), "Report T/H/D number differences")),
-      h("div", { class: "muted" }, "Match order: Master Tool Manager id → cutter geometry → product id + vendor → description.")),
-    h("div", { class: "box" }, h("h3", {}, "Renumbering"),
+      h("div", { class: "muted" }, "Match order: Master Tool Manager id → cutter geometry → product id + vendor → description."),
       h("div", {}, h("label", {}, h("input", { type: "checkbox", id: "st-off", checked: rn.offsets_follow }), "Without a machine: length and diameter offsets follow the T number")),
-      h("div", { class: "muted" }, "Each machine has its own offset rule (Machines tab → Edit machine). This setting is used when no machine is involved, and for machines saved before they had one.")),
-    h("button", { class: "btn primary", onclick: (e) => busy(e.target, async () => {
+      h("div", { class: "muted" }, "Used when no machine is involved, and by machines saved before they had their own offset rule.")),
+    h("div", { class: "row" }, h("button", { class: "btn primary", onclick: (e) => busy(e.target, async () => {
       S.settings = await call("saveOptions", {
         match: { match_assembly: $("#st-asm").checked, stickout_tol: parseFloat($("#st-tol").value) || 0, use_description: $("#st-desc").checked, compare_numbers: $("#st-num").checked },
         renumber: { offsets_follow: $("#st-off").checked },
       });
       toast("Settings saved");
-    }) }, "Save settings"));
+    }) }, "Save settings"),
+    h("button", { class: "btn", onclick: () => go(S.prevTab || null) }, "Back")));
 }
 
 // ------------------------------------------------------------------ boot
