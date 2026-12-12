@@ -221,6 +221,9 @@ def replace_tools(cam, mapping, setup_names=None, remove_old=True, tag=True, new
                 warnings.append(w)
         old_guids.add(_guid(old))
     removed = _remove_unused(lib, old_guids) if remove_old else 0
+    # Fusion moves an operation onto its own copy when given some presets, which can
+    # leave an entry added here unused
+    _remove_unused(lib, {_guid(e) for e in added.values()})
     return {"moved": moved, "removed": removed, "warnings": warnings}
 
 
@@ -345,6 +348,7 @@ def restore(cam, snap, after=None):
     """
     lib = cam.documentToolLibrary
     warnings, restored, readded = [], 0, 0
+    readded_guids = set()
 
     want = {}
     for st in snap["tools"]:
@@ -374,6 +378,7 @@ def restore(cam, snap, after=None):
                 common.set_mtm_id(t, st["mtm_id"])
             lib.add(t)
             readded += 1
+            readded_guids.add(guid)
 
     live = _live_groups(lib)
     ops = _live_ops(cam)
@@ -392,6 +397,11 @@ def restore(cam, snap, after=None):
             moved += 1
             if w:
                 warnings.append(w)
+
+    # Fusion moves an operation onto its own copy when given some presets; a tool re-added
+    # only for such operations is then unused, and is removed
+    used_before = {so["tool"] for so in snap["ops"]}
+    _remove_unused(lib, readded_guids & used_before)
 
     removed = 0
     if after is not None:

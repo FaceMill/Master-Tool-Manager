@@ -577,6 +577,27 @@ class RouterFlows(unittest.TestCase):
         self.assertIn("full", res["error"])
         self.assertEqual(len(self.libs.store[UNL_URL].tools), 1)
 
+    def test_no_unused_entries_left_when_a_preset_forces_a_copy(self):
+        # Fusion gives an operation its own copy of the tool for some presets (seen with a
+        # drilling preset). The entry the add-in added, or Revert re-added, is then unused.
+        F.COPY_ON_PRESET.add("Steel")
+        self.addCleanup(F.COPY_ON_PRESET.discard, "Steel")
+        self.cam.documentToolLibrary.tools[0].raw["start-values"]["presets"].append({"name": "Steel"})
+        ops = self.ops + [self.add_op(1, "Spot", "{doc-0}", "Steel")]
+        self.ops[1].guid = "{doc-1}"                           # only the Spot op uses #0 now
+        before = sorted(t.raw["description"] for t in self.cam.documentToolLibrary.tools)
+        unused = lambda: [t.raw["description"] for t in self.cam.documentToolLibrary.tools
+                          if not any(o.guid == t.raw["guid"] for o in ops)]
+        row = self.job_rows()["0"]
+        self.call("applyJob", choices={row["key"]: "from_library"})
+        self.assertNotIn("error", self.applied[-1])
+        self.assertEqual(unused(), [])
+        self.assertEqual(ops[-1]._preset, "Steel")
+        self.call("revert")
+        self.assertEqual(unused(), [])
+        self.assertEqual(sorted(t.raw["description"] for t in self.cam.documentToolLibrary.tools), before)
+        self.assertEqual(ops[-1]._preset, "Steel")
+
     def test_unloaded_library_must_differ_from_loaded(self):
         m = self.r.settings.machine()
         res = self.r.handle("saveMachine", json.dumps({"machine": {"id": m["id"], "library_url": LIB_URL,

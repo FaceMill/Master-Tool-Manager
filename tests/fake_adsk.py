@@ -59,6 +59,11 @@ class Params:
         return iter([Param(self.tool, n) for n in PARAM_MAP])
 
 
+# Preset names that always move the operation onto its own copy of the tool, even when
+# taken from a document entry (seen in Fusion, Dec 2026, with a drilling preset).
+COPY_ON_PRESET = set()
+
+
 class Preset:
     def __init__(self, name, from_doc_entry=False):
         self.name = name
@@ -226,7 +231,7 @@ class Operation:
 
     @toolPreset.setter
     def toolPreset(self, p):
-        if not p.from_doc_entry:
+        if not p.from_doc_entry or p.name in COPY_ON_PRESET:
             # a preset taken from a transient tool (e.g. op.tool) moves the operation
             # onto a new copy of the tool, as Fusion does
             cur = next(t for t in self.cam.documentToolLibrary.tools if t.raw["guid"] == self.guid)

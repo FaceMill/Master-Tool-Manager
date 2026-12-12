@@ -54,6 +54,8 @@ Simpler palette. No features removed.
 - If the document part of an Apply fails, the toast still reports the library changes
   already made and their backups.
 - Replacing a tool only in setups that don't use it no longer adds an unused copy.
+- Fusion gives an operation its own copy of its tool when it is set to some presets (seen
+  with a drilling preset). Apply and Revert now remove the tool entry this leaves unused.
 - Job tab: two choices aimed at the same pocket or library tool are refused before anything
   is written.
 
