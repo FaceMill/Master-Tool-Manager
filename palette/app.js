@@ -175,7 +175,13 @@ function render() {
 }
 
 async function onApplied(d) {
-  if (d.error) { toast("Apply failed: " + d.error, true); return; }
+  // library edits made before a queued document apply belong to this apply only
+  const lib = S.pendingLibrary;
+  S.pendingLibrary = null;
+  if (d.error) {
+    toast("Apply failed: " + d.error + (lib ? "\nThe library changes were already made:\n" + libraryMessage(lib) : ""), true);
+    return;
+  }
   const r = d.result || {};
   const parts = [];
   if (r.done && r.done.length) parts.push(`${r.done.length} tool(s) renumbered`);
@@ -184,8 +190,6 @@ async function onApplied(d) {
   if (r.moved !== undefined && r.restored === undefined) parts.push(`${r.moved} operation(s) updated, ${r.removed} old tool(s) removed`);
   if (r.warnings && r.warnings.length) parts.push("Warnings:\n" + r.warnings.join("\n"));
   if (r.restored !== undefined) parts.unshift(`Reverted: ${r.restored} tool(s) restored, ${r.readded} re-added, ${r.moved} operation(s) reassigned`);
-  const lib = S.pendingLibrary;
-  S.pendingLibrary = null;
   if (lib) parts.push(libraryMessage(lib));
   const tail = d.canRevert ? "\nUse Revert (under the tabs) to undo the document change" +
     (lib ? "; library changes are not reverted (restore them from the backup)" : "") +
@@ -313,7 +317,7 @@ async function renderMachines() {
               h("td", { class: "num" }, T(t.number)), h("td", {}, t.description || t.type),
               h("td", { class: "num" }, fmt(t.diameter)), h("td", { class: "num" }, fmt(t.stickout)), h("td", {}, t.holder || "–"),
               h("td", { class: "num" }, t.files),
-              h("td", {}, h("button", { class: "btn small", title: t.loadTo === t.number ? "Load into its home pocket" : `Home ${T(t.number)} is taken; loads into the first empty pocket`,
+              h("td", {}, t.loadTo == null ? h("span", { class: "muted" }, "No free pocket") : h("button", { class: "btn small", title: t.loadTo === t.number ? "Load into its home pocket" : `Home ${T(t.number)} is taken; loads into the first empty pocket`,
                 onclick: (e) => busy(e.target, async () => {
                   const res = await call("loadStandard", { machine_id: m.id, key: t.key, number: t.number });
                   moved(res, `Loaded ${t.description} into ${T(res.pocket)}.`);
@@ -398,7 +402,9 @@ function renderJob() {
     onclick: (e) => busy(e.target, async () => { await call("recheck"); render(); }) }, "↻ Re-check");
   applyBtn.addEventListener("click", () => busy(applyBtn, async () => {
     const send = Object.fromEntries(chosen());
-    const res = await call("applyJob", { machine_id: m.id, setups: checkedValues("jb-setups"), choices: send });
+    // the labels shown: Apply is refused if a fresh read would do something else
+    const labels = Object.fromEntries(chosen().map(([k, v]) => [k, plan.rows.find((r) => r.key === k).options.find((o) => o.id === v).label]));
+    const res = await call("applyJob", { machine_id: m.id, setups: checkedValues("jb-setups"), choices: send, labels });
     S.jobChoices.map = {};
     if (res.queued) { S.pendingLibrary = res.library; return; }   // onApplied reports both parts
     toast(libraryMessage(res.library), libraryWarnings(res.library));
@@ -457,7 +463,7 @@ function jobView(r, choices, onChange) {
       tr.append(h("td", {}, toolCell(row.tool)),
         h("td", {}, h("div", {}, JOB_STATE[row.state]),
           row.loaded && row.state !== "loaded" ? h("div", { class: "muted" }, `Machine: ${T(row.loaded.number)} ${row.loaded.description || ""}`) : null,
-          row.standard ? h("div", { class: "muted" }, `Standard tool, home ${T(row.standard.home)}`) : null,
+          row.standard ? h("div", { class: "muted" }, `Standard tool, home ${T(row.standard.home)}` + (row.standard.pocket == null ? " · no free pocket to load it into" : "")) : null,
           diffList(row.diffs, "job", "machine")),
         h("td", {}, action));
       return tr;

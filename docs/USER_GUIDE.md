@@ -153,7 +153,8 @@ the machine should follow it. The option says what else changes:
    - **Put in machine library as T*n*** writes the job's tool into that pocket, as described
      above. The job itself doesn't change.
    - **Load standard tool as T*n*** moves the tool from the unloaded library into its home
-     pocket, or into the first empty pocket if home is taken (the option says so).
+     pocket, or into the first empty pocket if home is taken (the option says so). It isn't
+     offered when every pocket is full.
    - **Add to unloaded library** saves the job's tool as a new standard tool, with the job's
      number as its home pocket. Nothing is loaded.
    - **Remove from job** deletes an unused tool from the document's tool list. Click
@@ -178,7 +179,8 @@ see [section 7](#7-undoing-changes-revert-and-backups).
 
 The Job tab refreshes after every change and when you switch documents. A library read in
 the last minute isn't read again; if you've just edited the loaded library in Fusion's Tool
-Library dialog, click **↻ Re-check**.
+Library dialog, click **↻ Re-check**. If the library changed in a way that alters an
+option you chose, Apply is refused and asks you to Re-check.
 
 ---
 
@@ -203,6 +205,7 @@ library tool; if two match, merge them first in **Tools → Duplicates**.
   words.
 - **Standard tools, not loaded** lists the unloaded library by home pocket. **Load → T*n***
   moves a tool back into its home pocket, or the first empty pocket if home is taken.
+  When every pocket is full it shows *No free pocket*: unload a tool first.
 - **Edit machine** changes the machine's settings, including its offset rule and unloaded
   library.
 

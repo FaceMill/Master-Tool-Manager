@@ -16,9 +16,10 @@ Simpler palette. No features removed.
 - Settings: rarely used options moved under *Advanced*.
 - The Revert and out-of-date banners sit under the tabs instead of covering the page.
 - "Refresh libraries" moved next to the library choice in the machine form.
-- Library reads are reused for previews for up to a minute; Cloud libraries took 1-9 s to
-  read each time. Anything that writes still reads fresh, and the add-in's own library
-  writes clear the cached copy. **↻ Re-check** on the Job tab clears it too.
+- The Job and Machine tabs reuse a library read for up to a minute; Cloud libraries took
+  1-9 s to read each time. Anything that writes reads fresh, and Apply is refused if the
+  fresh read would change what an option said. Tools-tab previews, whose results drive
+  library writes, always read fresh. **↻ Re-check** on the Job tab clears the cache.
 - A slow reply no longer draws over a tab you have since switched to.
 - Fixed: merging duplicates failed with "Document already contains tool" when a merged
   copy wasn't used by any operation.
@@ -43,6 +44,16 @@ Simpler palette. No features removed.
   job's tool was first copied from that library), Revert kept the machine's version and the
   job's own presets were lost. The machine's copy now gets an ID of its own. "Use the
   machine's version" also names any presets the machine's version lacks.
+- Two job tools can take the same machine tool ("Use the machine's version") in one Apply;
+  they share one document copy.
+- Load is refused, and Load standard tool isn't offered, when every pocket is full. Two
+  standard tools with the same home pocket are given different pockets.
+- A tool overwritten by "Put in machine library" is copied to the unloaded library from a
+  standalone copy, not from the library being rewritten. Without an unloaded library the
+  option says the tool is removed (it stays in the backup).
+- If the document part of an Apply fails, the toast still reports the library changes
+  already made and their backups.
+- Replacing a tool only in setups that don't use it no longer adds an unused copy.
 - Job tab: two choices aimed at the same pocket or library tool are refused before anything
   is written.
 

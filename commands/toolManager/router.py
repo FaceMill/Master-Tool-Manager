@@ -79,6 +79,10 @@ class Router:
     def loaded(self, m):
         return libraries.library_tools(m["library_url"], cached=True)
 
+    # Previews whose library keys ("lib:<index>") are later used to write (duplicates,
+    # library renumbering, sync, replace) read the library fresh: a cached read could
+    # point at the wrong tools if the library was edited since.
+
     def doc_info(self):
         doc = app.activeDocument
         cam = common.get_cam(doc) if doc else None
@@ -227,7 +231,7 @@ class Router:
                 "machine": m["name"] if m else None,
                 "offsets": offsets.describe(rule),
             }
-        tools = libraries.library_tools(url, cached=True)
+        tools = libraries.library_tools(url)
         rule = self.offsets_rule(self.machine_for_library(url))
         conflicts = [{"kind": "number_shared", "number": n,
                       "message": "T%d is used %d times in this library" % (n, len(ks)), "keys": ks}
@@ -268,7 +272,7 @@ class Router:
     def a_syncPreview(self, url=None, machine_id=None):
         url = self._lib_url(url, machine_id)
         doc_tools, _ = document.doc_tools(self.cam())
-        lib_tools = libraries.library_tools(url, cached=True)
+        lib_tools = libraries.library_tools(url)
         pairs, _ = identity.match_tools(doc_tools, lib_tools, self.opts(self.machine_for_library(url)),
                                         one_to_one=False)
         rows = [{
@@ -353,6 +357,16 @@ class Router:
                 "warnings": warnings}
 
     @staticmethod
+    def _detached(tool):
+        """A standalone copy of a library tool (keeps its MTM id). Tool objects read from a
+        library before it is rewritten must not be relied on afterwards."""
+        new = adsk.cam.Tool.createFromJson(tool.toJson())
+        mid = common.mtm_id(tool)
+        if mid:
+            common.set_mtm_id(new, mid)
+        return new
+
+    @staticmethod
     def _shifted(key, dropped):
         """The library key of a kept tool after the tools at `dropped` indexes are removed."""
         i = libraries.index_of(key)
@@ -370,7 +384,8 @@ class Router:
 
     @staticmethod
     def _free_pocket(m, loaded, home=None, taken=()):
-        """`home` if that pocket is empty (and within the pocket count), else the lowest empty pocket."""
+        """`home` if that pocket is empty (and within the pocket count), else the lowest empty
+        pocket; None when every pocket is full."""
         used = {t["number"] for t in loaded} | set(taken)
         pockets = m.get("pockets")
         if home and home not in used and (not pockets or home <= pockets):
@@ -378,7 +393,7 @@ class Router:
         n = 1
         while n in used:
             n += 1
-        return n
+        return n if not pockets or n <= pockets else None
 
     # ------------------------------------------------------------ job (one action per tool)
     def _job_plan(self, m, setups=None):
@@ -436,7 +451,7 @@ class Router:
             s = ("PERMANENT T%d" if permanent(n) else "T%d") % n
             return s + (" " + (t.get("description") or t.get("type") or "tool") if t else "")
 
-        rows = []
+        rows, std_taken = [], set()
         for r in rec["rows"]:
             key = r["tool"]["key"]
             cur = nums(doc_by_key[key])
@@ -453,18 +468,30 @@ class Router:
 
             if st is not None and not readonly:
                 home = st["number"]
-                # keep clear of pockets set aside for the job's other new tools
-                n = self._free_pocket(m, loaded, home, {p for p, k in planned_free.items() if k != key})
+                # keep clear of pockets set aside for the job's other new tools, and of
+                # pockets already given to standard tools listed above
+                n = self._free_pocket(m, loaded, home,
+                                      {p for p, k in planned_free.items() if k != key} | std_taken)
+            if st is not None and not readonly and n is not None:
+                std_taken.add(n)
                 job_numbers = offsets.new_numbers(rule, doc_by_key[key], n)
                 why = ""
                 if n != home:
                     who = by_number.get(home)
-                    why = " (home T%d is taken%s)" % (home, " by " + (who[0].get("description") or "a tool") if who else "")
+                    if who:
+                        why = " (home T%d is taken by %s)" % (home, who[0].get("description") or "a tool")
+                    elif pockets and home > pockets:
+                        why = " (home T%d is beyond the %d pockets)" % (home, pockets)
+                    else:
+                        why = " (home T%d is kept for another of the job's tools)" % home
                 opts.append({"id": "load_standard", "label": "Load standard tool as %s%s" % (pocket(n), why)})
                 extra["standard"] = {"key": st["key"], "home": home, "pocket": n,
                                      "numbers": offsets.new_numbers(rule, st, n), "jobNumbers": job_numbers}
                 if not permanent(n):
                     suggested = "load_standard"
+            elif st is not None:
+                # read-only machine library, or every pocket is full
+                extra["standard"] = {"key": st["key"], "home": st["number"], "pocket": None}
             if r["state"] == "loaded_differs":
                 lost = [p for p in doc_by_key[key].get("presets", []) if p and p not in lt.get("presets", [])]
                 opts.append({"id": "from_library", "label": "Use the machine's version (%s)%s" % (
@@ -494,7 +521,8 @@ class Router:
                 notes = []
                 if occ:
                     notes.append("overwrites " + ", ".join(pocket(t["number"], t) for t in occ)
-                                 + (" → unloaded library" if unl_url else ""))
+                                 + (" → unloaded library" if unl_url else
+                                    ", which is removed from the machine library (kept in the backup)"))
                 if moved is not None:
                     notes.append("moves from " + pocket(moved["number"]))
                 if pockets and cur["number"] > pockets:
@@ -530,8 +558,11 @@ class Router:
     def a_jobPlan(self, machine_id=None, setups=None):
         return self._job_plan(self.machine(machine_id), setups)
 
-    def a_applyJob(self, choices, machine_id=None, setups=None):
-        """choices: {job tool key: option id}. Library writes happen now (after a backup):
+    def a_applyJob(self, choices, machine_id=None, setups=None, labels=None):
+        """choices: {job tool key: option id}; labels: {job tool key: the option's label as
+        shown}. Labels name the pockets and tools an option writes over, so a label that
+        no longer matches a fresh read means the user would get something they weren't
+        shown. Library writes happen now (after a backup):
         the loaded library first, then the unloaded one. Document changes are queued as one
         apply, so one Revert undoes them. Nothing is written if two choices collide."""
         m = self.machine(machine_id)
@@ -545,7 +576,8 @@ class Router:
         rows = {r["key"]: r for r in self._job_plan(m, setups)["rows"]}
         for k, v in chosen.items():
             r = rows.get(k)
-            if r is None or v not in [o["id"] for o in r["options"]]:
+            now = {o["id"]: o["label"] for o in r["options"]} if r else {}
+            if v not in now or (labels and k in labels and labels[k] != now[v]):
                 raise UserError("The job or the machine library changed since this list was shown. "
                                 "Click Re-check and choose again.")
         lib_tools = {t["key"]: t for t in libraries.library_tools(url, cached=True)}
@@ -610,7 +642,7 @@ class Router:
                     L["replace"][libraries.index_of(occ[0])] = new
                     L["drop"].update(libraries.index_of(x) for x in occ[1:])
                     if unl_url:
-                        U["adds"].extend(lib(url).item(libraries.index_of(x)) for x in occ)
+                        U["adds"].extend(self._detached(lib(url).item(libraries.index_of(x))) for x in occ)
                 else:
                     L["adds"].append(new)
             elif v == "load_standard":
@@ -618,7 +650,7 @@ class Router:
                 target = st["jobNumbers"]
                 claim(pocket_of, st["pocket"], k, "T%d" % st["pocket"])
                 claim(unl_writes, st["key"], k, "Standard tool T%d" % st["home"])
-                t = lib(unl_url).item(libraries.index_of(st["key"]))
+                t = self._detached(lib(unl_url).item(libraries.index_of(st["key"])))
                 n = st["numbers"]
                 common.set_numbers(t, n["number"], n["length_offset"], n["diameter_offset"])
                 L["adds"].append(t)
@@ -673,6 +705,8 @@ class Router:
         t = self._fresh_tool(unl, key, number)
         libraries.forget(m["library_url"])
         n = self._free_pocket(m, libraries.library_tools(m["library_url"]), t["number"])
+        if n is None:
+            raise UserError("All %s pockets of %s are full. Unload a tool first." % (m.get("pockets"), m["name"]))
         nn = offsets.new_numbers(self.offsets_rule(m), t, n)
         obj = libraries.load(unl).item(libraries.index_of(key))
         common.set_numbers(obj, nn["number"], nn["length_offset"], nn["diameter_offset"])
@@ -682,7 +716,7 @@ class Router:
 
     # ------------------------------------------------------------ duplicates
     def a_duplicatesPreview(self, target="doc", url=None):
-        tools = document.doc_tools(self.cam())[0] if target == "doc" else libraries.library_tools(url, cached=True)
+        tools = document.doc_tools(self.cam())[0] if target == "doc" else libraries.library_tools(url)
         return {"groups": duplicates.find_duplicates(tools, self.opts())}
 
     def a_applyDuplicates(self, target, groups, url=None):
@@ -701,7 +735,7 @@ class Router:
         doc_tools, _ = document.doc_tools(self.cam())
         out = {"doc": [tool_model.summary(t) for t in doc_tools], "lib": []}
         if url:
-            out["lib"] = [tool_model.summary(t) for t in libraries.library_tools(url, cached=True)]
+            out["lib"] = [tool_model.summary(t) for t in libraries.library_tools(url)]
         return out
 
     def a_applyReplace(self, fromKey, to, setups=None):

@@ -154,6 +154,7 @@ class RouterFlows(unittest.TestCase):
         to = next(t["key"] for t in src["lib"] if t["number"] == 2)
         self.call("applyReplace", fromKey=frm, to={"source": "lib", "key": to, "url": LIB_URL}, setups=["Op1"])
         self.assertEqual(self.ops[3].guid, "{doc-3}")           # Op2 untouched
+        self.assertEqual(len(self.cam.documentToolLibrary.tools), 4)   # no unused copy of the new tool
         self.call("applyReplace", fromKey=frm, to={"source": "lib", "key": to, "url": LIB_URL}, setups=None)
         self.assertEqual(self.ops[3].tool.raw["post-process"]["number"], 2)
 
@@ -521,6 +522,60 @@ class RouterFlows(unittest.TestCase):
             text = f.read()
         self.assertIn('"number": 1', text.replace("'", '"'))           # T1 was still there before
         self.assertNotIn("#0", text)                                      # the job's tool wasn't yet
+
+    # ---------------------------------------------- review fixes
+    def test_two_job_tools_take_the_same_machine_tool(self):
+        rows = self.job_rows()                      # the 6 mm copies #0 and #1 both match T1
+        self.call("applyJob", choices={rows["0"]["key"]: "from_library", rows["1"]["key"]: "from_library"})
+        self.assertNotIn("error", self.applied[-1])
+        self.assertEqual(self.ops[1].guid, self.ops[2].guid)          # both on one document entry
+        self.assertEqual(len(self.cam.documentToolLibrary.tools), 3)
+
+    def test_previews_that_drive_library_writes_read_fresh(self):
+        self.assertEqual(self.call("duplicatesPreview", target="lib", url=LIB_URL)["groups"], [])
+        self.libs.store[LIB_URL].tools.append(F.Tool(raw_tool(dc=6, number=8, presets=("Alu", "Steel"))))
+        self.assertEqual(len(self.call("duplicatesPreview", target="lib", url=LIB_URL)["groups"]), 1)
+
+    def test_apply_refused_when_the_label_shown_is_out_of_date(self):
+        row = self.job_rows()["2"]                  # 5 mm, T1 in the job
+        shown = self.opt(row, "to_library_job_number")["label"]
+        self.libs.store[LIB_URL].tools[0].raw["description"] = "Face mill"   # T1 changes in Fusion
+        res = self.r.handle("applyJob", json.dumps({"choices": {row["key"]: "to_library_job_number"},
+                                                    "labels": {row["key"]: shown}}))
+        self.assertIn("changed since", res["error"])
+        self.assertEqual(self.libs.store[LIB_URL].tools[0].raw["description"], "Face mill")
+        fresh = self.opt(self.job_rows()["2"], "to_library_job_number")["label"]
+        self.assertIn("Face mill", fresh)
+        self.call("applyJob", choices={row["key"]: "to_library_job_number"}, labels={row["key"]: fresh})
+
+    def test_overwrite_without_unloaded_library_says_it_is_removed(self):
+        label = self.opt(self.job_rows()["2"], "to_library_job_number")["label"]
+        self.assertIn("removed from the machine library", label)
+
+    def test_standard_tools_with_the_same_home_get_different_pockets(self):
+        self.with_unloaded(raw_tool(dc=5, number=6, desc="5mm standard"),
+                           raw_tool(dc=10, number=6, holder=HOLDER_B, desc="10mm standard"))
+        rows = self.job_rows()
+        a, b = rows["2"], rows["3"]
+        self.assertEqual((a["state"], b["state"]), ("standard", "standard"))
+        self.assertNotEqual(a["standard"]["pocket"], b["standard"]["pocket"])
+        self.assertEqual((a["suggested"], b["suggested"]), ("load_standard", "load_standard"))
+        self.call("applyJob", choices={a["key"]: "load_standard", b["key"]: "load_standard"})
+        self.assertEqual(self.libs.store[UNL_URL].tools, [])
+
+    def test_no_load_when_every_pocket_is_full(self):
+        m = self.r.settings.machine()
+        self.call("saveMachine", machine={"id": m["id"], "pockets": 2})     # T1, T2 full (T4 beyond)
+        self.with_unloaded(raw_tool(dc=5, number=2, desc="5mm standard"))
+        row = self.job_rows()["2"]
+        self.assertEqual(row["state"], "standard")
+        self.assertNotIn("load_standard", [o["id"] for o in row["options"]])
+        self.assertIsNone(row["standard"]["pocket"])
+        view = self.call("machineView")
+        self.assertIsNone(view["unloaded"][0]["loadTo"])
+        res = self.r.handle("loadStandard", json.dumps({"key": view["unloaded"][0]["key"], "number": 2}))
+        self.assertIn("full", res["error"])
+        self.assertEqual(len(self.libs.store[UNL_URL].tools), 1)
 
     def test_unloaded_library_must_differ_from_loaded(self):
         m = self.r.settings.machine()

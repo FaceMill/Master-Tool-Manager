@@ -194,6 +194,7 @@ def replace_tools(cam, mapping, setup_names=None, remove_old=True, tag=True, new
     lib = cam.documentToolLibrary
     tools = {"doc:%d" % i: lib.item(i) for i in range(lib.count)}
     warnings, moved, old_guids = [], 0, set()
+    doc_guids, added = {_guid(t) for t in tools.values()}, {}
     for old_key, new_tool in mapping:
         old = tools.get(old_key)
         if old is None:
@@ -202,20 +203,17 @@ def replace_tools(cam, mapping, setup_names=None, remove_old=True, tag=True, new
         if tag:
             mid = common.mtm_id(new_tool) or common.mtm_id(old) or uuid.uuid4().hex
             common.set_mtm_id(new_tool, mid)
-        ops = [adsk.cam.Operation.cast(o) for o in lib.operationsByTool(old)]
-        ops = [op for op in ops if op is not None
+        all_ops = [adsk.cam.Operation.cast(o) for o in lib.operationsByTool(old)]
+        ops = [op for op in all_ops if op is not None
                and not (setup_names and op.parentSetup.name not in setup_names)]
-        # A tool from outside the document is added once, and every operation gets that
-        # document entry; assigned directly, each operation would get its own copy. A
-        # replacement that is already a document tool is never added again: Fusion
-        # refuses ("Document already contains tool").
-        # A library tool can share its guid with a document tool (the document tool was
-        # first copied from that library). Added as is, Revert could not tell the two apart
-        # and would keep the library's version, losing the document's presets (seen in
-        # Fusion, Dec 2026). So it gets a guid of its own.
-        if not new_in_doc and _guid(new_tool) in {_guid(t) for t in tools.values()}:
-            new_tool = _with_new_guid(new_tool)
-        target = new_tool if new_in_doc else (_add_to_document(lib, new_tool) or new_tool)
+        if new_in_doc:
+            target = new_tool
+        elif not ops and all_ops:
+            # the old tool is only used outside the chosen setups: nothing moves, so don't
+            # add an unused copy of the new tool
+            target = None
+        else:
+            target = _document_entry(lib, new_tool, doc_guids, added)
         for op in ops:
             w = _reassign(op, target)
             moved += 1
@@ -224,6 +222,28 @@ def replace_tools(cam, mapping, setup_names=None, remove_old=True, tag=True, new
         old_guids.add(_guid(old))
     removed = _remove_unused(lib, old_guids) if remove_old else 0
     return {"moved": moved, "removed": removed, "warnings": warnings}
+
+
+def _document_entry(lib, new_tool, doc_guids, added):
+    """The document entry to give operations for a tool from outside the document.
+
+    The tool is added once and every operation gets that entry: assigned directly, each
+    operation would get its own copy. Several old tools can map to the same library tool;
+    the entry added for the first is reused (Fusion refuses to add it twice: "Document
+    already contains tool"). A library tool can share its guid with a document tool (the
+    document's copy came from that library); added as is, Revert could not tell the two
+    apart and would keep the library's version, losing the document's presets (seen in
+    Fusion, Dec 2026). So it gets a guid of its own.
+    """
+    key = new_tool.toJson()
+    if key in added:
+        return added[key]
+    if _guid(new_tool) in doc_guids:
+        new_tool = _with_new_guid(new_tool)
+    entry = _add_to_document(lib, new_tool) or new_tool
+    doc_guids.add(_guid(entry))
+    added[key] = entry
+    return entry
 
 
 def outdated_operations(cam):
