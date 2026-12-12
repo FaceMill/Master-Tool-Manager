@@ -9,7 +9,9 @@ import uuid
 DEFAULTS = {
     "version": 1,
     "active_machine": None,
-    # [{"id", "name", "library_url", "pockets", "status": {"<T>": "permanent"|"job"}}]
+    # [{"id", "name", "library_url", "unloaded_library_url" (optional: standard tools not
+    #   loaded; their T-number is their home pocket), "pockets", "offsets",
+    #   "status": {"<T>": "permanent"|"job"}}]
     "machines": [],
     "match": {
         "match_assembly": True,

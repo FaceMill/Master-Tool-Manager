@@ -54,6 +54,12 @@ In this library a tool's **T-number is its pocket**. It is a normal Fusion libra
 can still open and edit it in Fusion's own Tool Library dialog. Use a **Cloud** library if
 other people or computers need to see it.
 
+**The unloaded (standard) tools library** (optional). A second library per machine for the
+tools you keep for it that aren't in the changer right now, for example *"VF2 – Standard"*.
+Here a tool's T-number is its **home pocket**. Tools move between the two libraries rather
+than being deleted: unloading a tool moves it into the unloaded library, and loading a
+standard tool moves it back, into its home pocket if that is empty.
+
 **Same tool or not.** Fusion gives every copy of a tool its own internal ID, so the add-in
 decides whether two tools are the same by comparing them:
 1. Its own ID, which it stores on tools it has handled.
@@ -74,6 +80,9 @@ program first uses the tools. There are no reserved number ranges.
 - **Job**: can be swapped out. When a job needs room, the load plan suggests unloading
   Job tools first, least used first.
 
+The add-in never suggests overwriting, moving or unloading a Permanent tool. You can still
+choose to, and every such option says **PERMANENT** in capitals.
+
 ---
 
 ## 3. Set up a machine
@@ -88,6 +97,9 @@ program first uses the tools. There are no reserved number ranges.
    - **Name**: for example *Haas VF2*.
    - **Loaded-tools library**: choose the library from step 1. Read-only libraries, such
      as Fusion's samples, aren't listed. If you've just created it, click **↻ Refresh list**.
+   - **Unloaded (standard) tools library** (optional): an empty library for tools you keep
+     for this machine that aren't loaded. It must be a different library from the
+     loaded-tools library.
    - **Pockets**: the size of the tool changer. If the open document's setup has a machine
      with a tool count, a **Use …** button fills it in for you.
    - **Offsets (H/D)**: how this machine numbers length and diameter offsets. See
@@ -104,36 +116,69 @@ tab.
 ## 4. Everyday workflow: getting a job ready for a machine
 
 Open the job's document in the Manufacture workspace. The palette opens on the **Job** tab
-and checks the document against the active machine straight away. The page reads as a
-checklist, and each step shows a badge: a green ✓ when there's nothing to do, or a count
-when there is.
+and checks the document against the active machine straight away. It shows one table: every
+tool the job uses, its status, and an **Action** dropdown.
 
-1. **Tools in the machine.** Each tool the job uses is coloured:
-   - 🟢 **Loaded**: it's in the machine, exactly as programmed.
-   - 🟠 **Loaded, but differs**: it's in the machine, but something differs, such as the
-     number, offsets, description or presets. The differences are listed.
-   - 🟡 **Near**: the same cutter is loaded, but with a different holder or stick-out.
-   - 🔴 **Not loaded**.
+| Status | Meaning | Actions offered |
+|---|---|---|
+| 🟢 **In machine** | Loaded exactly as programmed | None needed |
+| 🟠 **In machine, details differ** | Loaded, but the number, offsets, description or presets differ (listed under the status) | **Use the machine's version** · **Update machine library from the job** · Renumber only |
+| 🟡 **Same cutter, different holder/stick-out** | The cutter is loaded, but in a different assembly | **Use the machine's T*n* instead** · **Add to machine library as T*n*** · Renumber only |
+| 🔵 **Standard tool, not loaded** | Not loaded, but it is in the machine's unloaded library | **Load standard tool as T*n*** · Renumber only |
+| 🔴 **Not in machine** | Not loaded | **Add to machine library as T*n*** · **Add to unloaded library** · Renumber only |
+| ⚪ **Not used by any operation** | In the document's tool list, but nothing cuts with it | **Remove from job** |
 
-   Underneath, the **load plan** shows how many pockets are free, which Job tools to
-   unload (least used first) and which pocket each missing tool should go in. To check
-   only some setups, open **Setups** at the top and untick the others.
-2. **Tool numbers.** A preview of the renumbering is already shown. Loaded tools take
-   their pocket number, new tools take the next free numbers, and H and D follow your
-   machine's offset rule. Untick anything you don't want changed, then click **Apply to
-   document**.
-3. **Regenerate** if a banner says toolpaths are out of date. Renumbering alone doesn't
-   invalidate toolpaths, but changes to tool geometry do.
-4. **Sync with loaded library.** Click this step to open it. Once the new tools are
-   physically loaded, tick them under **Document → Library** and click **Update library**.
-   The library is backed up first.
-5. Post as usual.
+Every tool the job uses also offers **Put in machine library as T*n***, where T*n* is the
+job's own number (unless the machine already has it there). Use it when the job is right and
+the machine should follow it. The option says what else changes:
+- *overwrites T*n* …*: another tool is in that pocket. It moves to the unloaded library if the
+  machine has one; otherwise it is removed (it stays in the backup).
+- *moves from T*m**: the same tool is in another pocket. That entry is removed, because one
+  tool can't be in two pockets.
+- *PERMANENT*: the pocket involved is marked Permanent.
+- *above the n pockets*: the number is higher than the machine's pocket count.
 
-The Job tab refreshes itself after every change, and when you switch documents. To
-save time, a library that was read in the last minute isn't read again. If you've just
-edited the loaded library in Fusion's Tool Library dialog, click **↻ Re-check**. If
-something looks wrong after an apply, click **Revert** in the banner under the tabs. See
-[section 7](#7-undoing-changes-revert-and-backups).
+1. Choose an action for each tool that needs one. Every dropdown starts on **Leave as is**.
+   Click **Use suggestions** to fill in the usual choice: *Use the machine's version* for
+   tools that differ, *Load standard tool* for standard tools, and *Add to machine library*
+   for other tools that aren't loaded. It never picks *Put in machine library as T*n**,
+   *Remove from job*, or anything marked PERMANENT.
+2. Click **Apply**. Everything you chose is done in one go:
+   - **Use the machine's version** replaces the job's tool with the one in the loaded
+     library on every operation that uses it. Presets (feeds and speeds) are kept by name.
+   - **Update machine library from the job** writes the job's version over the library's,
+     keeping its pocket number.
+   - **Add to machine library as T*n*** adds the tool to the loaded library in the next free
+     pocket.
+   - **Put in machine library as T*n*** writes the job's tool into that pocket, as described
+     above. The job itself doesn't change.
+   - **Load standard tool as T*n*** moves the tool from the unloaded library into its home
+     pocket, or into the first empty pocket if home is taken (the option says so).
+   - **Add to unloaded library** saves the job's tool as a new standard tool, with the job's
+     number as its home pocket. Nothing is loaded.
+   - **Remove from job** deletes an unused tool from the document's tool list. Click
+     **Select all unused** to mark every unused tool at once. Tools that operations use
+     can't be removed, only replaced.
+   - After any of these, the job's tool has the same T-number as its pocket in the machine,
+     so you never need to renumber separately. **Renumber only** is there for when you just
+     want the numbers fixed.
+3. **Regenerate** if a banner says toolpaths are out of date.
+4. Post as usual.
+
+Above the table, a line shows how many pockets are free and which Job tools to unload first
+(least used first), and any number problems. To check only some setups, open **Setups** and
+untick the others.
+
+If two choices would put tools in the same pocket, or change the same library tool,
+nothing is applied and the message names both; change one, or apply them one at a time.
+
+Both libraries are backed up before every change. **Revert** (in the banner under the
+tabs) undoes the document side of an Apply. Library changes are restored from the backup;
+see [section 7](#7-undoing-changes-revert-and-backups).
+
+The Job tab refreshes after every change and when you switch documents. A library read in
+the last minute isn't read again; if you've just edited the loaded library in Fusion's Tool
+Library dialog, click **↻ Re-check**.
 
 ---
 
@@ -143,29 +188,23 @@ The palette has four tabs (**Job**, **Machine**, **Tools** and **Where used**) a
 button for Settings.
 
 ### Job
-The three steps in [section 4](#4-everyday-workflow-getting-a-job-ready-for-a-machine).
-More detail:
-- **Tools in the machine:** tools that aren't used by any operation are ignored.
-  **Number problems** lists conflicts, such as two different tools sharing a T-number, or
-  a tool whose H/D break the machine's offset rule.
-- **Tool numbers:** each change is shown as old → new T/H/D, with the reason (*in
-  machine*, *next free* or *H/D only*). Nothing changes until you click **Apply**.
-- **Sync with loaded library:** matching tools are paired up.
-  - **Library → Document** replaces the document's tool with the library's version on
-    every operation that uses it. Each operation keeps its preset (feeds and speeds) by
-    name. If the new tool has no preset with that name, you're warned and the default
-    preset is used.
-  - **Document → Library** updates the matching library tool with the document's version,
-    or adds tools the library doesn't have. *Keep library T#* keeps the library's
-    numbering. Only one document tool can update a given library tool; if two match,
-    merge them first in **Tools → Duplicates**.
+See [section 4](#4-everyday-workflow-getting-a-job-ready-for-a-machine). Tools used only by
+unticked setups aren't listed. Your choices are kept while you
+stay on the same document, and cleared after Apply. Only one job tool can update a given
+library tool; if two match, merge them first in **Tools → Duplicates**.
 
 ### Machine
 - The pocket table lists T-number, tool, diameter (Ø), stick-out, holder, **Status**
   (Permanent or Job) and **Files**, which is how many indexed files use the tool.
 - It also lists empty pockets, tools numbered above the pocket count, and numbers used
   twice in the library.
-- **Edit machine** changes the machine's settings, including its offset rule.
+- **Unload** (when the machine has an unloaded library) moves a tool to the unloaded
+  library, with its pocket as its home. A Permanent tool asks for confirmation in stronger
+  words.
+- **Standard tools, not loaded** lists the unloaded library by home pocket. **Load → T*n***
+  moves a tool back into its home pocket, or the first empty pocket if home is taken.
+- **Edit machine** changes the machine's settings, including its offset rule and unloaded
+  library.
 
 ### Tools
 Less frequent jobs, chosen with the buttons at the top:

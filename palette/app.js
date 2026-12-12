@@ -79,13 +79,6 @@ async function fill(el, fn) {
   catch (e) { el.replaceChildren(h("div", { class: "box warn" }, e.message || String(e))); }
 }
 
-// A numbered step heading with a status badge that can be updated later.
-function step(title) {
-  const badge = h("span", { class: "badge" }, "…");
-  return { el: h("h3", { class: "step" }, title, badge),
-    set(text, ok) { badge.textContent = text; badge.className = "badge " + (ok ? "ok" : "todo"); } };
-}
-
 // ------------------------------------------------------------------ shared widgets
 const OFFSET_MODES = [["match", "H and D = T"], ["fixed", "Fixed offset from T"],
   ["independent", "Independent (not tied to T)"], ["library", "Copy from loaded library"]];
@@ -185,12 +178,18 @@ async function onApplied(d) {
   if (d.error) { toast("Apply failed: " + d.error, true); return; }
   const r = d.result || {};
   const parts = [];
-  if (r.done) parts.push(`${r.done.length} tool(s) renumbered`);
+  if (r.done && r.done.length) parts.push(`${r.done.length} tool(s) renumbered`);
+  if (r.deleted) parts.push(`${r.deleted} unused tool(s) removed`);
   if (r.failed && r.failed.length) parts.push(`${r.failed.length} failed: ` + r.failed.map((f) => f.error).join("; "));
   if (r.moved !== undefined && r.restored === undefined) parts.push(`${r.moved} operation(s) updated, ${r.removed} old tool(s) removed`);
   if (r.warnings && r.warnings.length) parts.push("Warnings:\n" + r.warnings.join("\n"));
   if (r.restored !== undefined) parts.unshift(`Reverted: ${r.restored} tool(s) restored, ${r.readded} re-added, ${r.moved} operation(s) reassigned`);
-  const tail = d.canRevert ? "\nUse Revert (top right) to undo this change. Fusion's Undo does not reliably undo tool changes." : "";
+  const lib = S.pendingLibrary;
+  S.pendingLibrary = null;
+  if (lib) parts.push(libraryMessage(lib));
+  const tail = d.canRevert ? "\nUse Revert (under the tabs) to undo the document change" +
+    (lib ? "; library changes are not reverted (restore them from the backup)" : "") +
+    ". Fusion's Undo does not reliably undo tool changes." : "";
   toast((parts.join("\n") || "Done") + tail, !!(r.failed && r.failed.length));
   S.doc = await call("docInfo");
   renderHeader();
@@ -203,7 +202,7 @@ async function renderRevert() {
   let info = { canRevert: false };
   try { info = await call("revertInfo"); } catch (e) { /* no document */ }
   if (!info.canRevert) { el.classList.add("hidden"); return; }
-  const KIND = { renumber: "renumber", syncToDoc: "library → document sync", merge: "duplicate merge", replace: "tool replace" };
+  const KIND = { job: "job changes", renumber: "renumber", syncToDoc: "library → document sync", merge: "duplicate merge", replace: "tool replace" };
   el.replaceChildren(`Last change: ${KIND[info.kind] || info.kind} `,
     h("button", { class: "btn small", onclick: (e) => busy(e.target, async () => {
       if (!confirm("Put the document's tools and operations back to how they were before the last change?")) return;
@@ -246,14 +245,18 @@ async function renderMachines() {
             const v = $("#m-lib").value;
             S.libraries = await call("libraries");
             $("#m-lib").replaceWith(libSelect("m-lib", v, { writableOnly: true }));
+            const u = $("#m-unlib").value;
+            $("#m-unlib").replaceWith(libSelect("m-unlib", u, { writableOnly: true }));
           }) }, "↻ Refresh list")),
+      h("div", { class: "row" }, "Unloaded (standard) tools library ", libSelect("m-unlib", mm.unloaded_library_url, { writableOnly: true }),
+        h("span", { class: "muted" }, " optional: tools you keep for this machine that are not in it now; their T-number is their home pocket")),
       h("div", { class: "row" }, h("label", {}, "Pockets ", h("input", { type: "number", id: "m-pockets", min: 1, value: mm.pockets || "" })),
         docMachines.filter((x) => x.pockets).map((x) => h("button", { class: "btn small", onclick: () => { $("#m-pockets").value = x.pockets; } },
           `Use ${x.name} (${x.pockets})`))),
       offsetsForm(offsetsRule(mm.id ? mm : null)),
       h("div", { class: "row" },
         h("button", { class: "btn primary", onclick: (e) => busy(e.target, async () => {
-          const data = { name: $("#m-name").value.trim(), library_url: $("#m-lib").value, pockets: parseInt($("#m-pockets").value, 10) || null,
+          const data = { name: $("#m-name").value.trim(), library_url: $("#m-lib").value, unloaded_library_url: $("#m-unlib").value, pockets: parseInt($("#m-pockets").value, 10) || null,
             offsets: { mode: $("#m-offmode").value, h_add: parseInt($("#m-hadd").value, 10) || 0, d_add: parseInt($("#m-dadd").value, 10) || 0 } };
           if (mm.id) data.id = mm.id;
           if (!data.name || !data.library_url) throw new Error("Give the machine a name and choose its loaded-tools library.");
@@ -289,6 +292,32 @@ async function renderMachines() {
     if (r.empty.length) notes.push(h("div", {}, `Empty pockets: ${r.empty.map(T).join(", ")}`));
     if (r.over.length) notes.push(h("div", { class: "warn" }, `Above pocket count: ${r.over.map(T).join(", ")}`));
     if (r.dupNumbers.length) notes.push(h("div", { class: "warn" }, `Numbers used twice: ${r.dupNumbers.map(T).join(", ")}`));
+    const moved = (res, what) => {
+      toast(`${what}\n` + libraryMessage({ loaded: res.loaded, unloaded: res.unloaded }), res.loaded.warnings.length > 0);
+      render();
+    };
+    const unloadBtn = (t) => r.unloaded ? h("button", { class: "btn small", title: "Move this tool to the unloaded library; T" + t.number + " becomes its home pocket",
+      onclick: (e) => busy(e.target, async () => {
+        const msg = t.status === "permanent"
+          ? `${T(t.number)} ${t.description} is marked PERMANENT. Unload it anyway?\n\nIt moves to the unloaded library with ${T(t.number)} as its home pocket. Both libraries are backed up first.`
+          : `Unload ${T(t.number)} ${t.description}?\n\nIt moves to the unloaded library with ${T(t.number)} as its home pocket. Both libraries are backed up first.`;
+        if (!confirm(msg)) return;
+        moved(await call("unloadTool", { machine_id: m.id, key: t.key, number: t.number }), `Unloaded ${T(t.number)} ${t.description}.`);
+      }) }, "Unload") : null;
+    const standard = !r.unloaded ? h("div", { class: "muted" }, "Tip: choose an unloaded (standard) tools library (Edit machine) to unload tools without losing them, and to load standard tools from the Job tab.")
+      : [h("h3", {}, `Standard tools, not loaded (${r.unloaded.length})`),
+        !r.unloaded.length ? h("div", { class: "muted" }, "None. Unload a tool above, or add a job's tool from the Job tab.")
+          : h("div", { class: "scroll" }, h("table", {},
+            h("tr", {}, ["Home", "Tool", "Ø", "Stick-out", "Holder", "Files", ""].map((x) => h("th", {}, x))),
+            r.unloaded.map((t) => h("tr", {},
+              h("td", { class: "num" }, T(t.number)), h("td", {}, t.description || t.type),
+              h("td", { class: "num" }, fmt(t.diameter)), h("td", { class: "num" }, fmt(t.stickout)), h("td", {}, t.holder || "–"),
+              h("td", { class: "num" }, t.files),
+              h("td", {}, h("button", { class: "btn small", title: t.loadTo === t.number ? "Load into its home pocket" : `Home ${T(t.number)} is taken; loads into the first empty pocket`,
+                onclick: (e) => busy(e.target, async () => {
+                  const res = await call("loadStandard", { machine_id: m.id, key: t.key, number: t.number });
+                  moved(res, `Loaded ${t.description} into ${T(res.pocket)}.`);
+                }) }, `Load → ${T(t.loadTo)}`), " ", whereUsedBtn(t))))))];
     view(top,
       h("div", { class: "box" }, h("b", {}, `${r.rows.length} tool(s) loaded`), ` of ${m.pockets || "?"} pockets`, notes),
       h("div", { class: "scroll" }, h("table", {},
@@ -299,12 +328,18 @@ async function renderMachines() {
           h("td", {}, h("select", { onchange: (e) => busy(null, () => call("setStatus", { machine_id: m.id, number: t.number, status: e.target.value })) },
             h("option", { value: "permanent", selected: t.status === "permanent" }, "Permanent"),
             h("option", { value: "job", selected: t.status !== "permanent" }, "Job"))),
-          h("td", { class: "num" }, t.files), h("td", {}, whereUsedBtn(t)))))));
+          h("td", { class: "num" }, t.files), h("td", {}, whereUsedBtn(t), " ", unloadBtn(t)))))),
+      standard);
   });
 }
 
 // ------------------------------------------------------------------ Job
-// One screen for getting a job ready: check against the machine, fix numbers, sync the library.
+// One table of the job's tools, an action dropdown on each, and one Apply button.
+const JOB_STATE = { loaded: "In machine", loaded_differs: "In machine, details differ",
+  near: "Same cutter, different holder/stick-out", missing: "Not in machine", standard: "Standard tool, not loaded",
+  unused: "Not used by any operation" };
+const LIB_ACTIONS = ["to_library", "add_to_library", "to_library_job_number", "load_standard", "add_to_unloaded"];
+
 function renderJob() {
   if (!S.doc || !S.doc.hasCam) {
     return view(h("div", { class: "box warn" }, "Open a document with Manufacture setups to check it against a machine."));
@@ -316,72 +351,117 @@ function renderJob() {
   }
   const all = S.doc.setups || [];
   const setups = setupChecks("jb-setups");
-  // keep the user's unticked setups across refreshes of the same document
+  // keep the user's unticked setups and chosen actions across refreshes of the same document
   const off = S.jobOff && S.jobOff.doc === S.doc.name ? S.jobOff.names : [];
   if (off.length < all.length) setups.querySelectorAll("input").forEach((c) => { if (off.includes(c.value)) c.checked = false; });
+  if (!S.jobChoices || S.jobChoices.doc !== S.doc.name) S.jobChoices = { doc: S.doc.name, map: {} };
+  const choices = S.jobChoices.map;
   const setupSum = h("summary", { class: "muted" }, `Setups: all ${all.length}`);
-  const s1 = step(`1. Tools in ${m.name}`), rc = h("div", {});
-  const s2 = step("2. Tool numbers"), nb = h("div", {});
-  const s3 = step("3. Sync with loaded library"), sy = h("div", {});
+  const body = h("div", {});
+  const applyBtn = h("button", { class: "btn primary", disabled: true }, "Apply");
+  let plan = null;
 
-  const runReconcile = () => fill(rc, async () => {
-    const chosen = checkedValues("jb-setups");
-    S.jobOff = { doc: S.doc.name, names: all.filter((x) => !chosen.includes(x)) };
-    setupSum.textContent = chosen.length === all.length ? `Setups: all ${all.length}` : `Setups: ${chosen.length} of ${all.length}`;
-    const r = await call("reconcile", { machine_id: m.id, setups: chosen });
-    const total = Object.values(r.counts).reduce((a, b) => a + b, 0);
-    const todo = total - (r.counts.loaded || 0);
-    s1.set(todo ? `${todo} need attention` : "✓ all loaded", !todo);
-    return reconcileView(r);
+  const chosen = () => !plan ? [] : plan.rows.filter((r) => {
+    const v = choices[r.key];
+    return v && v !== "leave" && r.options.some((o) => o.id === v);
+  }).map((r) => [r.key, choices[r.key]]);
+  const updateFooter = () => {
+    const c = chosen();
+    applyBtn.disabled = !c.length;
+    applyBtn.textContent = !c.length ? "Choose actions above, then Apply"
+      : `Apply ${c.length} change(s)` + (c.some(([, v]) => LIB_ACTIONS.includes(v)) ? " (libraries are backed up first)" : "");
+  };
+  const load = () => fill(body, async () => {
+    const sel = checkedValues("jb-setups");
+    S.jobOff = { doc: S.doc.name, names: all.filter((x) => !sel.includes(x)) };
+    setupSum.textContent = sel.length === all.length ? `Setups: all ${all.length}` : `Setups: ${sel.length} of ${all.length}`;
+    plan = await call("jobPlan", { machine_id: m.id, setups: sel });
+    allUnused.disabled = !plan.rows.some((r) => r.state === "unused");
+    updateFooter();
+    return jobView(plan, choices, updateFooter);
   });
-  const runNumbering = () => fill(nb, async () => {
-    const args = { target: "doc", machine_id: m.id, useMachine: true };
-    const r = await call("numberingPreview", args);
-    s2.set(r.changes.length ? `${r.changes.length} to change` : "✓ correct", !r.changes.length);
-    return numberingView(r, args, { conflicts: false });
-  });
-  let synced = false;
-  const runSync = () => { synced = true; return fill(sy, async () => {
-    const r = await call("syncPreview", { url: m.library_url });
-    const pull = r.rows.filter((x) => x.lib && x.status === "differs").length;
-    const push = r.rows.filter((x) => x.status !== "identical").length;
-    s3.set(pull || push ? `${pull} to pull · ${push} to push` : "✓ in sync", !(pull || push));
-    return syncView(r);
-  }); };
+  setups.addEventListener("change", load);
 
-  setups.addEventListener("change", runReconcile);
-  const syncBox = h("details", { class: "section", open: S.syncOpen || null,
-    ontoggle: (e) => { S.syncOpen = e.target.open; if (e.target.open && !synced) runSync(); } },
-    h("summary", {}, s3.el), h("div", { class: "muted" }, "Pull library changes into the document, or add the job's new tools to the loaded library once they are in the machine."), sy);
-  s3.set("click to check", false);
-
+  const suggest = h("button", { class: "btn small", title: "Pick the usual sync action for each tool that needs one",
+    onclick: () => {
+      if (!plan) return;
+      plan.rows.forEach((r) => { if (r.suggested) choices[r.key] = r.suggested; });
+      body.querySelectorAll("select[data-key]").forEach((x) => { x.value = choices[x.dataset.key] || "leave"; x.dispatchEvent(new Event("change")); });
+    } }, "Use suggestions");
+  const allUnused = h("button", { class: "btn small", title: "Mark every tool that no operation uses for removal from the job",
+    onclick: () => {
+      if (!plan) return;
+      plan.rows.forEach((r) => { if (r.state === "unused") choices[r.key] = "remove"; });
+      body.querySelectorAll("select[data-key]").forEach((x) => { x.value = choices[x.dataset.key] || "leave"; x.dispatchEvent(new Event("change")); });
+    } }, "Select all unused");
   const recheck = h("button", { class: "btn small", title: "Read the loaded library again, e.g. after editing it in Fusion's Tool Library",
     onclick: (e) => busy(e.target, async () => { await call("recheck"); render(); }) }, "↻ Re-check");
-  view(h("div", { class: "row" }, h("details", {}, setupSum, setups), h("span", { style: "margin-left:auto" }, recheck)),
-    s1.el, h("div", { class: "muted" }, "Tools match on cutter + holder + length below holder."), rc,
-    s2.el, nb, syncBox);
-  runReconcile();
-  runNumbering();
-  if (S.syncOpen) runSync();
+  applyBtn.addEventListener("click", () => busy(applyBtn, async () => {
+    const send = Object.fromEntries(chosen());
+    const res = await call("applyJob", { machine_id: m.id, setups: checkedValues("jb-setups"), choices: send });
+    S.jobChoices.map = {};
+    if (res.queued) { S.pendingLibrary = res.library; return; }   // onApplied reports both parts
+    toast(libraryMessage(res.library), libraryWarnings(res.library));
+    render();
+  }));
+
+  view(h("div", { class: "row" }, h("details", {}, setupSum, setups),
+      h("span", { style: "margin-left:auto" }, suggest, " ", allUnused, " ", recheck)),
+    body, h("div", { class: "job-actions" }, applyBtn));
+  load();
 }
 
-function reconcileView(r) {
-  const labels = { loaded: "Loaded", loaded_differs: "Loaded, details differ", near: "Same cutter, holder/stick-out differ", missing: "Not loaded" };
-  const kids = [h("div", {}, Object.entries(r.counts).map(([k, n]) => h("span", { class: "chip " + k }, `${labels[k]}: ${n}`)))];
-  kids.push(h("table", {},
-    h("tr", {}, ["Job tool", "In machine", "Notes"].map((x) => h("th", {}, x))),
-    r.rows.map((row) => h("tr", { class: row.state },
-      h("td", {}, toolCell(row.tool)), h("td", {}, toolCell(row.loaded)),
-      h("td", {}, h("div", {}, labels[row.state]), diffList(row.diffs, "job", "machine"))))));
-  if (r.conflicts.length) kids.push(h("h3", {}, "Number problems"), h("ul", { class: "plain warn" }, r.conflicts.map((c) => h("li", {}, c.message))));
+// lib: {loaded, unloaded}, each null or {updated, added, removed, backup, warnings}
+function libraryMessage(lib) {
+  if (!lib) return "";
+  const part = (name, x) => !x ? null : `${name}: ${x.updated} updated, ${x.added} added, ${x.removed} removed.\nBackup: ${x.backup}` +
+    (x.warnings.length ? "\n" + x.warnings.join("\n") : "");
+  return [part("Machine library", lib.loaded), part("Unloaded library", lib.unloaded)].filter(Boolean).join("\n");
+}
+function libraryWarnings(lib) {
+  return !!lib && [lib.loaded, lib.unloaded].some((x) => x && x.warnings.length > 0);
+}
+
+function jobView(r, choices, onChange) {
+  const kids = [h("div", {}, Object.entries(r.counts).map(([k, n]) => h("span", { class: "chip " + k }, `${JOB_STATE[k]}: ${n}`)))];
   const p = r.plan;
   if (p) {
-    kids.push(h("h3", {}, "Load plan"), h("div", { class: "box" },
-      h("div", {}, `${p.occupied} of ${p.pockets} pockets used · ${p.free} free · ${p.needed} tool(s) to load`),
-      p.unload.length ? h("div", {}, h("b", {}, "Unload first (Job tools, least used): "), p.unload.map((t) => `${T(t.number)} ${t.description}`).join(", ")) : null,
-      p.load.length ? h("div", {}, h("b", {}, "Load: "), p.load.map((x) => `${x.tool.description} → T${x.pocket}`).join(", ")) : null,
-      p.shortfall ? h("div", { class: "warn" }, `Still ${p.shortfall} pocket(s) short — only Permanent tools remain.`) : null));
+    kids.push(h("div", { class: "muted" }, `${p.free} of ${p.pockets} pockets free · ${p.needed} tool(s) to load`,
+      p.unload.length ? ` · unload first: ${p.unload.map((t) => `${T(t.number)} ${t.description}`).join(", ")}` : "",
+      p.shortfall ? h("span", { class: "warn" }, ` · still ${p.shortfall} pocket(s) short`) : ""));
   }
+  if (r.conflicts.length) {
+    kids.push(h("details", {}, h("summary", { class: "warn" }, `${r.conflicts.length} number problem(s)`),
+      h("ul", { class: "plain warn" }, r.conflicts.map((c) => h("li", {}, c.message)))));
+  }
+  if (r.readonly) kids.push(h("div", { class: "muted" }, "The machine's library is read-only, so tools can't be added to it."));
+  if (r.rows.some((x) => x.options.some((o) => o.label.includes("PERMANENT")))) {
+    kids.push(h("div", { class: "muted" }, "Options marked PERMANENT overwrite or move a tool in a Permanent pocket. Use suggestions never picks them."));
+  }
+  kids.push(h("table", { class: "job" },
+    h("tr", {}, ["Job tool", "Status", "Action"].map((x) => h("th", {}, x))),
+    r.rows.map((row) => {
+      const tr = h("tr", { class: row.state });
+      let action;
+      if (row.options.length) {
+        const cur = row.options.some((o) => o.id === choices[row.key]) ? choices[row.key] : "leave";
+        action = h("select", { "data-key": row.key, onchange: (e) => {
+          choices[row.key] = e.target.value;
+          tr.classList.toggle("chosen", e.target.value !== "leave");
+          onChange();
+        } }, row.options.map((o) => h("option", { value: o.id, selected: o.id === cur }, o.label)));
+        tr.classList.toggle("chosen", cur !== "leave");
+      } else {
+        action = h("span", { class: "muted" }, row.loaded ? `✓ In machine as ${T(row.loaded.number)}` : "—");
+      }
+      tr.append(h("td", {}, toolCell(row.tool)),
+        h("td", {}, h("div", {}, JOB_STATE[row.state]),
+          row.loaded && row.state !== "loaded" ? h("div", { class: "muted" }, `Machine: ${T(row.loaded.number)} ${row.loaded.description || ""}`) : null,
+          row.standard ? h("div", { class: "muted" }, `Standard tool, home ${T(row.standard.home)}`) : null,
+          diffList(row.diffs, "job", "machine")),
+        h("td", {}, action));
+      return tr;
+    })));
   return kids;
 }
 
@@ -416,45 +496,6 @@ function numberingView(r, args, { conflicts = true } = {}) {
     const res = await call("applyNumbering", { target: args.target, url: args.url, changes: chosen });
     if (!res.queued) toast(`${res.done} tool(s) renumbered in the library.\nBackup: ${res.backup}`);
   }) }, args.target === "doc" ? "Apply to document" : "Apply to library (backup first)")));
-  return kids;
-}
-
-// ------------------------------------------------------------------ Sync (inside Job)
-function syncView(r) {
-  const toDoc = r.rows.filter((x) => x.lib && x.status === "differs");
-  const toLib = r.rows.filter((x) => x.status !== "identical");
-  const kids = [];
-  kids.push(h("h3", {}, `Library → Document (${toDoc.length})`),
-    h("div", { class: "muted" }, "Replaces the document tool with the library tool on every operation that uses it. Presets are kept by name."),
-    toDoc.length ? h("table", { id: "sy-todoc" },
-      h("tr", {}, ["", "Document tool", "Library tool", "Differences"].map((x) => h("th", {}, x))),
-      toDoc.map((x, i) => h("tr", { class: "differs" }, h("td", {}, h("input", { type: "checkbox", "data-i": i })),
-        h("td", {}, toolCell(x.doc)), h("td", {}, toolCell(x.lib)), h("td", {}, diffList(x.diffs, "doc", "lib"))))) : h("div", { class: "muted" }, "Nothing to pull."),
-    toDoc.length ? h("button", { class: "btn primary", onclick: (e) => busy(e.target, async () => {
-      const items = [...document.querySelectorAll("#sy-todoc input:checked")].map((c) => ({ doc: toDoc[+c.dataset.i].doc.key, lib: toDoc[+c.dataset.i].lib.key }));
-      if (!items.length) throw new Error("Tick at least one tool.");
-      await call("applySync", { direction: "toDoc", url: r.url, items });
-    }) }, "Update document") : null);
-
-  kids.push(h("h3", {}, `Document → Library (${toLib.length})`),
-    r.readonly ? h("div", { class: "warn" }, "This library is read-only.") :
-      h("div", { class: "muted" }, "Adds new tools, or overwrites the matched library tool with the document version. The library is backed up first."),
-    toLib.length && !r.readonly ? h("table", { id: "sy-tolib" },
-      h("tr", {}, ["", "Document tool", "Library", "Keep library T#"].map((x) => h("th", {}, x))),
-      toLib.map((x, i) => h("tr", { class: x.lib ? "differs" : "missing" },
-        h("td", {}, h("input", { type: "checkbox", "data-i": i })), h("td", {}, toolCell(x.doc), diffList(x.diffs, "doc", "lib")),
-        h("td", {}, x.lib ? h("span", {}, "update ", toolCell(x.lib)) : "add as new"),
-        h("td", {}, x.lib ? h("input", { type: "checkbox", class: "keep", checked: true }) : null)))) : null,
-    toLib.length && !r.readonly ? h("button", { class: "btn primary", onclick: (e) => busy(e.target, async () => {
-      const items = [...document.querySelectorAll("#sy-tolib tr")].filter((tr) => tr.querySelector("input[data-i]:checked")).map((tr) => {
-        const x = toLib[+tr.querySelector("input[data-i]").dataset.i];
-        const keep = tr.querySelector("input.keep");
-        return { doc: x.doc.key, lib: x.lib ? x.lib.key : null, keepNumber: keep ? keep.checked : true };
-      });
-      if (!items.length) throw new Error("Tick at least one tool.");
-      const res = await call("applySync", { direction: "toLib", url: r.url, items });
-      toast(`${res.updated} updated, ${res.added} added.\nBackup: ${res.backup}` + (res.warnings.length ? "\n" + res.warnings.join("\n") : ""), res.warnings.length > 0);
-    }) }, "Update library") : null);
   return kids;
 }
 

@@ -16,6 +16,7 @@ import fake_adsk as F  # noqa: E402
 from test_core import HOLDER_A, HOLDER_B, raw_tool  # noqa: E402
 
 LIB_URL = "toollibraryroot://Local/VF2 Loaded"
+UNL_URL = "toollibraryroot://Local/VF2 Standard"
 
 
 def load_addin():
@@ -242,6 +243,290 @@ class RouterFlows(unittest.TestCase):
         self.assertEqual(res["readded"], 1)
         self.assertEqual(dl.count, 4)
         self.assertIn("tagged-copy", [common.mtm_id(t) for t in dl.tools])
+
+    # ---- Job tab: one action per tool
+    def job_rows(self):
+        rows = self.call("jobPlan")["rows"]
+        return {r["tool"]["description"].split("#")[-1]: r for r in rows}
+
+    def test_job_plan_offers_sync_actions_first(self):
+        rows = self.job_rows()
+        ids = {k: [o["id"] for o in r["options"]] for k, r in rows.items()}
+        self.assertEqual(rows["0"]["state"], "loaded_differs")
+        self.assertEqual(ids["0"], ["leave", "from_library", "to_library", "to_library_job_number", "renumber"])
+        self.assertEqual(rows["0"]["suggested"], "from_library")
+        self.assertEqual(rows["2"]["state"], "missing")                       # the 5 mm tool
+        self.assertEqual(ids["2"], ["leave", "add_to_library", "to_library_job_number", "renumber"])
+        self.assertEqual(rows["2"]["suggested"], "add_to_library")
+        self.assertEqual(rows["2"]["numbers"]["number"], 3)                   # next free pocket
+        self.assertEqual(rows["3"]["state"], "near")                          # 10 mm, other holder
+        self.assertEqual(ids["3"][:3], ["leave", "from_library", "add_to_library"])
+        self.assertIsNone(rows["3"]["suggested"])
+
+    def test_job_add_to_library_renumbers_job_tool_to_the_same_pocket(self):
+        key = self.job_rows()["2"]["key"]
+        res = self.call("applyJob", choices={key: "add_to_library"})
+        self.assertTrue(res["queued"])
+        self.assertEqual(res["library"]["loaded"]["added"], 1)
+        self.assertTrue(os.path.exists(res["library"]["loaded"]["backup"]))
+        self.assertIsNone(res["library"]["unloaded"])
+        lib = self.libs.store[LIB_URL]
+        added = [t for t in lib.tools if t.raw["description"].endswith("#2")]
+        self.assertEqual([t.raw["post-process"]["number"] for t in added], [3])
+        doc_t = next(t for t in self.cam.documentToolLibrary.tools if t.raw["description"].endswith("#2"))
+        self.assertEqual(doc_t.raw["post-process"]["number"], 3)
+        # one Revert undoes the document side
+        self.call("revert")
+        doc_t = next(t for t in self.cam.documentToolLibrary.tools if t.raw["description"].endswith("#2"))
+        self.assertEqual(doc_t.raw["post-process"]["number"], 1)
+
+    def test_job_update_library_keeps_pocket_and_renumbers_job_tool(self):
+        key = self.job_rows()["0"]["key"]
+        res = self.call("applyJob", choices={key: "to_library"})
+        self.assertEqual(res["library"]["loaded"]["updated"], 1)
+        t1 = [t for t in self.libs.store[LIB_URL].tools if t.raw["post-process"]["number"] == 1]
+        self.assertEqual(len(t1), 1)
+        self.assertTrue(t1[0].raw["description"].endswith("#0"))            # library now has the job's version
+        doc_t = next(t for t in self.cam.documentToolLibrary.tools if t.raw["description"].endswith("#0"))
+        self.assertEqual(doc_t.raw["post-process"]["number"], 1)            # job tool matches the pocket
+
+    def test_job_use_machine_version_moves_operations(self):
+        key = self.job_rows()["3"]["key"]
+        res = self.call("applyJob", choices={key: "from_library"})
+        self.assertTrue(res["queued"])
+        self.assertIsNone(res["library"])
+        self.assertEqual(self.ops[3].tool.raw["post-process"]["number"], 2)
+        self.assertNotIn("error", self.applied[-1])
+
+    def add_op(self, setup_i, name, guid, preset):
+        op = F.Operation(self.cam, name, guid, preset)
+        op.parentSetup = self.cam.setups[setup_i]
+        self.cam.setups[setup_i].allOperations.append(op)
+        return op
+
+    def test_use_machine_version_makes_one_copy_for_all_operations(self):
+        # Fusion gives each operation its own copy when a library tool is assigned
+        # directly (7 copies for 7 operations, seen in Fusion); the add-in must add it once.
+        extra = self.add_op(1, "Pocket", "{doc-0}", "Steel")      # 6 mm #0 now has 2 ops
+        key = self.job_rows()["0"]["key"]
+        self.call("applyJob", choices={key: "from_library"})
+        self.assertNotIn("error", self.applied[-1])
+        guids = {self.ops[1].guid, extra.guid}
+        self.assertEqual(len(guids), 1)                              # both ops share one tool
+        dl = self.cam.documentToolLibrary.tools
+        self.assertEqual(sum(1 for t in dl if t.raw["guid"] in guids), 1)
+        self.assertEqual((self.ops[1]._preset, extra._preset), ("Alu", "Steel"))   # presets kept
+
+    def test_revert_restores_presets_without_copies(self):
+        dl0 = self.cam.documentToolLibrary.tools[0]
+        dl0.raw["start-values"]["presets"].append(dict(dl0.raw["start-values"]["presets"][0], name="Finishing"))
+        extra = self.add_op(1, "Pocket", "{doc-0}", "Finishing")   # not the default preset
+        before = sorted(t.raw["guid"] for t in self.cam.documentToolLibrary.tools)
+        key = self.job_rows()["0"]["key"]
+        self.call("applyJob", choices={key: "from_library"})
+        self.call("revert")
+        self.assertEqual(sorted(t.raw["guid"] for t in self.cam.documentToolLibrary.tools), before)
+        self.assertEqual((self.ops[1].guid, extra.guid), ("{doc-0}", "{doc-0}"))
+        self.assertEqual((self.ops[1]._preset, extra._preset), ("Alu", "Finishing"))
+
+    def test_revert_after_machine_version_with_the_same_guid(self):
+        # The job's tool was once copied from the library, so both have the same guid, but the
+        # machine's version lacks the job's preset. Revert must bring the job's own tool back.
+        lib_t1 = self.libs.store[LIB_URL].tools[0]
+        lib_t1.raw["guid"] = "{doc-0}"
+        lib_t1.raw["start-values"]["presets"] = [{"name": "Steel"}]
+        row = self.job_rows()["0"]
+        self.assertIn("lacks preset(s) 'Alu'", self.opt(row, "from_library")["label"])
+        self.call("applyJob", choices={row["key"]: "from_library"})
+        self.assertNotEqual(self.ops[1].guid, "{doc-0}")               # the machine's copy, own guid
+        self.call("revert")
+        self.assertEqual((self.ops[1].guid, self.ops[1]._preset), ("{doc-0}", "Alu"))
+        doc0 = [t for t in self.cam.documentToolLibrary.tools if t.raw["guid"] == "{doc-0}"]
+        self.assertEqual([[p["name"] for p in t.raw["start-values"]["presets"]] for t in doc0], [["Alu"]])
+        self.assertEqual(len(self.cam.documentToolLibrary.tools), 4)
+
+    def add_unused_tool(self, guid="{unused}"):
+        r = raw_tool(dc=12, number=30)
+        r["guid"] = guid
+        r["description"] += " #unused"
+        self.cam.documentToolLibrary.tools.append(F.Tool(r))
+
+    def test_job_lists_unused_tools_with_remove(self):
+        self.add_unused_tool()
+        plan = self.call("jobPlan")
+        row = next(r for r in plan["rows"] if r["state"] == "unused")
+        self.assertEqual([o["id"] for o in row["options"]], ["leave", "remove"])
+        self.assertIsNone(row["suggested"])                         # never removed by "Use suggestions"
+        self.assertEqual(plan["counts"]["unused"], 1)
+
+    def test_job_remove_unused_alongside_a_replacement_then_revert(self):
+        self.add_unused_tool()
+        rows = self.job_rows()
+        # replacing #0 removes a tool earlier in the list, shifting indexes: removal must still hit #unused
+        self.call("applyJob", choices={rows["unused"]["key"]: "remove", rows["0"]["key"]: "from_library"})
+        res = self.applied[-1]["result"]
+        self.assertEqual(res["deleted"], 1)
+        descs = [t.raw["description"] for t in self.cam.documentToolLibrary.tools]
+        self.assertFalse(any(d.endswith("#unused") for d in descs))
+        self.assertTrue(any(d.endswith("#1") for d in descs))      # the other tools are untouched
+        self.call("revert")
+        self.assertIn("{unused}", [t.raw["guid"] for t in self.cam.documentToolLibrary.tools])
+
+    def test_job_remove_refuses_a_used_tool(self):
+        key = self.job_rows()["0"]["key"]
+        res = self.r.handle("applyJob", json.dumps({"choices": {key: "remove"}}))
+        self.assertIn("changed since", res["error"])
+
+    def test_job_mixed_choices_apply_together(self):
+        rows = self.job_rows()
+        self.call("applyJob", choices={rows["2"]["key"]: "add_to_library", rows["0"]["key"]: "from_library",
+                                       rows["3"]["key"]: "leave"})
+        self.assertEqual(self.applied[-1]["kind"], "job")
+        self.assertEqual(self.ops[1].tool.raw["post-process"]["number"], 1)  # Adaptive now on machine's T1
+        self.assertEqual(self.ops[1]._preset, "Alu")                         # preset kept by name
+        self.assertIn(3, [t.raw["post-process"]["number"] for t in self.libs.store[LIB_URL].tools])
+
+    def test_job_rejects_unoffered_or_empty_choices(self):
+        rows = self.job_rows()
+        res = self.r.handle("applyJob", json.dumps({"choices": {rows["2"]["key"]: "to_library"}}))
+        self.assertIn("changed since", res["error"])
+        res = self.r.handle("applyJob", json.dumps({"choices": {rows["2"]["key"]: "leave"}}))
+        self.assertIn("Choose an action", res["error"])
+        self.assertEqual(self.applied, [])
+
+    # ---------------------------------------------- job number, unloaded library, permanent pockets
+    def with_unloaded(self, *tools):
+        self.libs.store[UNL_URL] = F.ToolLibrary([F.Tool(t) for t in tools])
+        m = self.r.settings.machine()
+        self.call("saveMachine", machine={"id": m["id"], "unloaded_library_url": UNL_URL})
+
+    def lib_numbers(self, url=LIB_URL):
+        return {t.raw["post-process"]["number"]: t.raw["description"] for t in self.libs.store[url].tools}
+
+    def opt(self, row, oid):
+        return next(o for o in row["options"] if o["id"] == oid)
+
+    def test_job_number_moves_the_tool_to_the_jobs_pocket(self):
+        row = self.job_rows()["0"]                                    # 6 mm, T7 in the job, T1 in the machine
+        self.assertIn("moves from T1", self.opt(row, "to_library_job_number")["label"])
+        res = self.call("applyJob", choices={row["key"]: "to_library_job_number"})
+        self.assertFalse(res["queued"])                               # the job already has T7
+        self.assertEqual(res["library"]["loaded"]["removed"], 1)
+        nums = self.lib_numbers()
+        self.assertEqual(sorted(nums), [2, 4, 7])                    # T1 entry gone: one tool, one pocket
+        self.assertTrue(nums[7].endswith("#0"))
+        t7 = next(t for t in self.libs.store[LIB_URL].tools if t.raw["post-process"]["number"] == 7)
+        self.assertEqual((t7.raw["post-process"]["length-offset"], t7.raw["post-process"]["diameter-offset"]), (7, 7))
+
+    def test_job_number_overwrite_sends_old_tool_to_unloaded_library(self):
+        self.with_unloaded()
+        row = self.job_rows()["2"]                                    # 5 mm, T1 in the job; T1 holds the 6 mm
+        label = self.opt(row, "to_library_job_number")["label"]
+        self.assertIn("overwrites T1", label)
+        self.assertIn("unloaded library", label)
+        res = self.call("applyJob", choices={row["key"]: "to_library_job_number"})
+        self.assertTrue(self.lib_numbers()[1].endswith("#2"))
+        self.assertEqual(len(self.libs.store[LIB_URL].tools), 3)
+        unl = self.libs.store[UNL_URL].tools
+        self.assertEqual([(t.raw["geometry"]["DC"], t.raw["post-process"]["number"]) for t in unl], [(6, 1)])
+        self.assertTrue(os.path.exists(res["library"]["unloaded"]["backup"]))
+
+    def test_permanent_pockets_are_flagged_and_never_suggested(self):
+        m = self.r.settings.machine()
+        self.call("setStatus", machine_id=m["id"], number=1, status="permanent")
+        self.call("setStatus", machine_id=m["id"], number=3, status="permanent")   # empty, but kept free
+        row = self.job_rows()["2"]
+        self.assertIn("overwrites PERMANENT T1", self.opt(row, "to_library_job_number")["label"])
+        self.assertIn("PERMANENT T3", self.opt(row, "add_to_library")["label"])
+        self.assertIsNone(row["suggested"])
+        self.assertIn("moves from PERMANENT T1", self.opt(self.job_rows()["0"], "to_library_job_number")["label"])
+
+    def test_standard_tool_loads_into_its_home_pocket(self):
+        self.with_unloaded(raw_tool(dc=5, number=6, desc="5mm standard"))
+        row = self.job_rows()["2"]
+        self.assertEqual(row["state"], "standard")
+        self.assertEqual(row["suggested"], "load_standard")
+        self.assertEqual(self.opt(row, "load_standard")["label"], "Load standard tool as T6")
+        self.assertNotIn("add_to_library", [o["id"] for o in row["options"]])
+        res = self.call("applyJob", choices={row["key"]: "load_standard"})
+        self.assertTrue(res["queued"])
+        self.assertEqual(self.lib_numbers()[6], "5mm standard")
+        self.assertEqual(self.libs.store[UNL_URL].tools, [])         # moved, not copied
+        doc_t = next(t for t in self.cam.documentToolLibrary.tools if t.raw["description"].endswith("#2"))
+        self.assertEqual(doc_t.raw["post-process"]["number"], 6)
+
+    def test_standard_tool_goes_to_a_free_pocket_when_home_is_taken(self):
+        self.with_unloaded(raw_tool(dc=5, number=2, desc="5mm standard"))
+        row = self.job_rows()["2"]
+        st = row["standard"]
+        self.assertEqual(st["home"], 2)
+        self.assertNotIn(st["pocket"], (1, 2, 4, 5))                   # 5 is set aside for the 10 mm tool
+        self.assertIn("home T2 is taken by", self.opt(row, "load_standard")["label"])
+
+    def test_add_to_unloaded_library_keeps_job_number(self):
+        self.with_unloaded()
+        row = self.job_rows()["2"]
+        res = self.call("applyJob", choices={row["key"]: "add_to_unloaded"})
+        self.assertFalse(res["queued"])
+        self.assertIsNone(res["library"]["loaded"])
+        self.assertEqual([t.raw["post-process"]["number"] for t in self.libs.store[UNL_URL].tools], [1])
+        self.assertEqual(sorted(self.lib_numbers()), [1, 2, 4])
+
+    def test_colliding_choices_write_nothing(self):
+        rows = self.job_rows()
+        before = json.dumps(self.libs.store[LIB_URL].toJson())
+        # both 6 mm copies want to move the machine's T1
+        res = self.r.handle("applyJob", json.dumps({"choices": {rows["0"]["key"]: "to_library_job_number",
+                                                                rows["1"]["key"]: "to_library_job_number"}}))
+        self.assertIn("target of two", res["error"])
+        # one moves T1 while the other wants the machine's T1
+        res = self.r.handle("applyJob", json.dumps({"choices": {rows["0"]["key"]: "to_library_job_number",
+                                                                rows["1"]["key"]: "from_library"}}))
+        self.assertIn("one at a time", res["error"])
+        self.assertEqual(json.dumps(self.libs.store[LIB_URL].toJson()), before)
+        self.assertEqual(self.applied, [])
+
+    def test_use_machine_version_after_a_library_entry_is_dropped(self):
+        rows = self.job_rows()
+        # moving T1 (index 0) shifts the 10 mm T2 up one place; the Drill must still get the 10 mm
+        self.call("applyJob", choices={rows["0"]["key"]: "to_library_job_number", rows["3"]["key"]: "from_library"})
+        self.assertNotIn("error", self.applied[-1])
+        t = self.ops[3].tool.raw
+        self.assertEqual((t["geometry"]["DC"], t["post-process"]["number"]), (10, 2))
+
+    def test_unload_and_load_standard_from_machine_tab(self):
+        self.with_unloaded()
+        row = next(t for t in self.call("machineView")["rows"] if t["number"] == 4)
+        res = self.call("unloadTool", key=row["key"], number=4)
+        self.assertTrue(os.path.exists(res["loaded"]["backup"]) and os.path.exists(res["unloaded"]["backup"]))
+        self.assertEqual(sorted(self.lib_numbers()), [1, 2])
+        view = self.call("machineView")
+        self.assertEqual([(u["number"], u["loadTo"]) for u in view["unloaded"]], [(4, 4)])
+        res = self.call("loadStandard", key=view["unloaded"][0]["key"], number=4)
+        self.assertEqual(res["pocket"], 4)
+        self.assertEqual(sorted(self.lib_numbers()), [1, 2, 4])
+        self.assertEqual(self.libs.store[UNL_URL].tools, [])
+
+    def test_unload_needs_an_unloaded_library_and_a_current_list(self):
+        res = self.r.handle("unloadTool", json.dumps({"key": "lib:2", "number": 4}))
+        self.assertIn("unloaded", res["error"])
+        self.with_unloaded()
+        res = self.r.handle("unloadTool", json.dumps({"key": "lib:2", "number": 9}))
+        self.assertIn("changed", res["error"])
+
+    def test_backup_holds_the_library_before_the_change(self):
+        row = self.job_rows()["0"]
+        res = self.call("applyJob", choices={row["key"]: "to_library_job_number"})
+        with open(res["library"]["loaded"]["backup"]) as f:
+            text = f.read()
+        self.assertIn('"number": 1', text.replace("'", '"'))           # T1 was still there before
+        self.assertNotIn("#0", text)                                      # the job's tool wasn't yet
+
+    def test_unloaded_library_must_differ_from_loaded(self):
+        m = self.r.settings.machine()
+        res = self.r.handle("saveMachine", json.dumps({"machine": {"id": m["id"], "library_url": LIB_URL,
+                                                                   "unloaded_library_url": LIB_URL}}))
+        self.assertIn("different library", res["error"])
 
     def test_library_reads_are_cached_for_previews(self):
         numbers = lambda: sorted(t["number"] for t in self.call("machineView")["rows"])

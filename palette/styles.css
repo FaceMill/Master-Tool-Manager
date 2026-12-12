@@ -22,6 +22,8 @@ tr.loaded td:first-child, .chip.loaded { border-left: 4px solid #2e9d44; }
 tr.loaded_differs td:first-child, tr.differs td:first-child, .chip.loaded_differs, .chip.differs { border-left: 4px solid #e48a00; }
 tr.near td:first-child, .chip.near { border-left: 4px solid #d4b000; }
 tr.missing td:first-child, .chip.missing, tr.only td:first-child { border-left: 4px solid #d0342c; }
+tr.unused td:first-child, .chip.unused { border-left: 4px solid #9aa3ad; }
+tr.standard td:first-child, .chip.standard { border-left: 4px solid #14a3a3; }
 tr.identical td:first-child { border-left: 4px solid #2e9d44; }
 .chip { display: inline-block; padding: 2px 6px; background: #fff; border: 1px solid #dde; margin: 2px; border-radius: 3px; }
 .diff { color: #a34b00; font-size: 11px; }
@@ -43,10 +45,6 @@ nav button.gear { margin-left: auto; font-size: 14px; padding: 2px 7px; }
 .seg button:last-child { border-right: 0; }
 .seg button.active { background: #0a6fd6; color: #fff; }
 details > summary { cursor: pointer; }
-details.section { margin: 10px 0; }
-details.section > summary { list-style-position: inside; }
-details.section > summary h3 { display: inline; }
-h3.step, .step { margin: 14px 0 6px; font-size: 13px; }
-.badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; font-size: 11px; font-weight: 600; background: #eee; color: #555; }
-.badge.ok { background: #dff3e3; color: #1d6b2e; }
-.badge.todo { background: #fde8cc; color: #8a4b00; }
+.job-actions { position: sticky; bottom: 0; background: #fafafa; border-top: 1px solid #dde; padding: 6px 0; margin-top: 6px; }
+table.job select { max-width: 230px; font-size: 11px; }
+tr.chosen td { background: #eef5ff; }

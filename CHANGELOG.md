@@ -5,8 +5,11 @@ Simpler palette. No features removed.
 
 - Four tabs instead of nine: **Job**, **Machine**, **Tools** and **Where used**, plus a ⚙
   button for Settings.
-- New **Job** tab joins Reconcile, document Numbering and Sync into one checklist. It runs
-  on its own when opened, after each change and when the document changes.
+- New **Job** tab: one table of the job's tools, each with an action dropdown (use the
+  machine's version, update or add to the machine library, or renumber only), and one
+  **Apply** for everything. Syncing keeps T-numbers matched to pockets, so no separate
+  renumbering step. Dropdowns start on *Leave as is*; **Use suggestions** fills in the usual
+  choices. Document changes undo with one Revert; the library is backed up first.
 - **Tools** groups Duplicates, Replace, Compare and library renumbering.
 - The palette opens on Job when a CAM document and a machine are ready, and on a welcome +
   add-machine form the first time.
@@ -20,6 +23,28 @@ Simpler palette. No features removed.
 - Fixed: merging duplicates failed with "Document already contains tool" when a merged
   copy wasn't used by any operation.
 - Fixed: a stray "null" on the Duplicates panel.
+- Job tab lists tools that no operation uses, with **Remove from job**, and a **Select all
+  unused** button to clear them out in one Apply (Revert brings them back).
+- Fixed: replacing a tool with a library tool (Sync to document, Replace, the Job tab's "Use
+  the machine's version") gave every operation its own copy of the new tool. It is now added
+  to the document once and shared.
+- Fixed: presets were sometimes not restored by Revert, or setting one gave the operation a
+  new copy of its tool. The preset is now taken from the tool being assigned.
+- Job tab: every tool offers **Put in machine library as T*n*** at the job's own number,
+  even if that overwrites the pocket. The same tool in another pocket is moved, and the tool
+  it overwrites goes to the unloaded library.
+- Optional **unloaded (standard) tools library** per machine. Its T-numbers are home
+  pockets. The Machine tab can **Unload** a tool into it and **Load** one back. The Job tab
+  recognises standard tools and offers **Load standard tool as T*n*** (home pocket if free),
+  plus **Add to unloaded library**.
+- Options that overwrite, move or unload a Permanent tool are labelled PERMANENT and never
+  picked by Use suggestions.
+- Fixed: when the machine's version of a tool had the same internal ID as the job's (the
+  job's tool was first copied from that library), Revert kept the machine's version and the
+  job's own presets were lost. The machine's copy now gets an ID of its own. "Use the
+  machine's version" also names any presets the machine's version lacks.
+- Job tab: two choices aimed at the same pocket or library tool are refused before anything
+  is written.
 
 ## 0.1.0 (2026-12-11)
 First public release.
