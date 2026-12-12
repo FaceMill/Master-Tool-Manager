@@ -138,18 +138,34 @@ the machine should follow it. The option says what else changes:
 - *PERMANENT*: the pocket involved is marked Permanent.
 - *above the n pockets*: the number is higher than the machine's pocket count.
 
+The dropdowns show short labels. Once you choose an option, the line under the dropdown
+says everything it will do. Options that overwrite, move or remove a tool in a Permanent
+pocket, or remove a tool from the machine library, start with ⚠ and their line is in red.
+
+Tools that already match the machine are folded under *n tool(s) already in the machine,
+nothing to do* below the table, so the tools that need a decision come first.
+
 1. Choose an action for each tool that needs one. Every dropdown starts on **Leave as is**.
    Click **Use suggestions** to fill in the usual choice: *Use the machine's version* for
    tools that differ, *Load standard tool* for standard tools, and *Add to machine library*
    for other tools that aren't loaded. It never picks *Put in machine library as T*n**,
    *Remove from job*, or anything marked PERMANENT.
-2. Click **Apply**. Everything you chose is done in one go:
+2. Click **Apply**. If any choice writes a library or is marked ⚠, a summary of those
+   changes asks you to confirm first. Everything you chose is then done in one go, and the
+   result (including backup files and any warnings) stays under the tabs until you close it
+   with ✕:
    - **Use the machine's version** replaces the job's tool with the one in the loaded
      library on every operation that uses it. Presets (feeds and speeds) are kept by name.
    - **Update machine library from the job** writes the job's version over the library's,
      keeping its pocket number.
    - **Add to machine library as T*n*** adds the tool to the loaded library in the next free
      pocket.
+   - **Add to machine library in a pocket you choose…** and **Load standard tool into a
+     pocket you choose…** show a second dropdown of the machine's empty pockets. Pockets
+     marked Permanent say so, and a pocket you've already picked for another tool says
+     which one. It starts on a standard tool's home pocket, or the job's own T-number, if
+     that pocket is empty. The job's tool is renumbered to match, with H/D set by the
+     machine's offset rule.
    - **Put in machine library as T*n*** writes the job's tool into that pocket, as described
      above. The job itself doesn't change.
    - **Load standard tool as T*n*** moves the tool from the unloaded library into its home

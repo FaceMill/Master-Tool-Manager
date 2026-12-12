@@ -59,10 +59,23 @@ function toast(msg, error) {
 
 async function busy(btn, fn) {
   const label = btn && btn.textContent;
-  if (btn) { btn.disabled = true; btn.textContent = "Working…"; }
+  const t0 = Date.now();
+  let timer = null;
+  if (btn) {
+    btn.disabled = true; btn.textContent = "Working…";
+    // library reads and writes can take 10 s or more: show that something is happening
+    timer = setInterval(() => { btn.textContent = `Working… ${Math.round((Date.now() - t0) / 1000)} s`; }, 1000);
+  }
   try { return await fn(); }
   catch (e) { toast(e.message || String(e), true); }
-  finally { if (btn) { btn.disabled = false; btn.textContent = label; } }
+  finally { clearInterval(timer); if (btn) { btn.disabled = false; btn.textContent = label; } }
+}
+
+// A result that stays until closed (toasts disappear after a few seconds).
+function showResult(text, error) {
+  const el = $("#result");
+  el.className = error ? "error" : "";
+  el.replaceChildren(text, h("button", { class: "close", title: "Close", onclick: () => el.classList.add("hidden") }, "✕"));
 }
 
 // Renderers draw into the Tools tab's sub-panel when it exists, otherwise into the main view.
@@ -73,10 +86,14 @@ const stale = (gen) => gen !== S.gen;
 function go(tab) { S.tab = tab; render(); }
 
 // Fill a section with the result of an async call; errors show in place instead of as a toast.
-async function fill(el, fn) {
-  el.replaceChildren(h("div", { class: "muted" }, "Working…"));
+async function fill(el, fn, msg) {
+  const note = h("div", { class: "muted" }, msg || "Working…");
+  el.replaceChildren(note);
+  const t0 = Date.now();
+  const timer = setInterval(() => { note.textContent = `${msg || "Working…"} ${Math.round((Date.now() - t0) / 1000)} s`; }, 1000);
   try { el.replaceChildren(...[await fn()].flat().filter((x) => x)); }
   catch (e) { el.replaceChildren(h("div", { class: "box warn" }, e.message || String(e))); }
+  finally { clearInterval(timer); }
 }
 
 // ------------------------------------------------------------------ shared widgets
@@ -179,7 +196,7 @@ async function onApplied(d) {
   const lib = S.pendingLibrary;
   S.pendingLibrary = null;
   if (d.error) {
-    toast("Apply failed: " + d.error + (lib ? "\nThe library changes were already made:\n" + libraryMessage(lib) : ""), true);
+    showResult("Apply failed: " + d.error + (lib ? "\nThe library changes were already made:\n" + libraryMessage(lib) : ""), true);
     return;
   }
   const r = d.result || {};
@@ -194,7 +211,9 @@ async function onApplied(d) {
   const tail = d.canRevert ? "\nUse Revert (under the tabs) to undo the document change" +
     (lib ? "; library changes are not reverted (restore them from the backup)" : "") +
     ". Fusion's Undo does not reliably undo tool changes." : "";
-  toast((parts.join("\n") || "Done") + tail, !!(r.failed && r.failed.length));
+  const failed = !!(r.failed && r.failed.length);
+  showResult((parts.join("\n") || "Done") + tail, failed || !!(r.warnings && r.warnings.length));
+  toast(failed ? "Some changes failed: see the message under the tabs" : "Done: details under the tabs", failed);
   S.doc = await call("docInfo");
   renderHeader();
   render();
@@ -289,18 +308,20 @@ async function renderMachines() {
   if (S.editing === "edit") return view(top, form(m));
   view(top, h("div", { class: "muted" }, "Loading loaded tools…"));
   const gen = S.gen;
+  const slow = setTimeout(() => { if (!stale(gen)) view(top, h("div", { class: "muted" }, "Reading the machine's libraries (Cloud libraries can take a while)…")); }, 1500);
   await busy(null, async () => {
     const r = await call("machineView", { machine_id: m.id });
+    clearTimeout(slow);
     if (stale(gen)) return;
     const notes = [];
     if (r.empty.length) notes.push(h("div", {}, `Empty pockets: ${r.empty.map(T).join(", ")}`));
     if (r.over.length) notes.push(h("div", { class: "warn" }, `Above pocket count: ${r.over.map(T).join(", ")}`));
     if (r.dupNumbers.length) notes.push(h("div", { class: "warn" }, `Numbers used twice: ${r.dupNumbers.map(T).join(", ")}`));
     const moved = (res, what) => {
-      toast(`${what}\n` + libraryMessage({ loaded: res.loaded, unloaded: res.unloaded }), res.loaded.warnings.length > 0);
+      showResult(`${what}\n` + libraryMessage({ loaded: res.loaded, unloaded: res.unloaded }), res.loaded.warnings.length > 0);
       render();
     };
-    const unloadBtn = (t) => r.unloaded ? h("button", { class: "btn small", title: "Move this tool to the unloaded library; T" + t.number + " becomes its home pocket",
+    const unloadBtn = (t) => r.unloaded ? h("button", { class: "btn small danger", title: "Move this tool to the unloaded library; T" + t.number + " becomes its home pocket",
       onclick: (e) => busy(e.target, async () => {
         const msg = t.status === "permanent"
           ? `${T(t.number)} ${t.description} is marked PERMANENT. Unload it anyway?\n\nIt moves to the unloaded library with ${T(t.number)} as its home pocket. Both libraries are backed up first.`
@@ -329,12 +350,16 @@ async function renderMachines() {
         r.rows.map((t) => h("tr", {},
           h("td", { class: "num" }, T(t.number)), h("td", {}, t.description || t.type),
           h("td", { class: "num" }, fmt(t.diameter)), h("td", { class: "num" }, fmt(t.stickout)), h("td", {}, t.holder || "–"),
-          h("td", {}, h("select", { onchange: (e) => busy(null, () => call("setStatus", { machine_id: m.id, number: t.number, status: e.target.value })) },
+          h("td", {}, h("select", { onchange: (e) => busy(null, async () => {
+            await call("setStatus", { machine_id: m.id, number: t.number, status: e.target.value });
+            toast(`${T(t.number)} marked ${e.target.value === "permanent" ? "Permanent" : "Job"}`);
+          }) },
             h("option", { value: "permanent", selected: t.status === "permanent" }, "Permanent"),
             h("option", { value: "job", selected: t.status !== "permanent" }, "Job"))),
-          h("td", { class: "num" }, t.files), h("td", {}, whereUsedBtn(t), " ", unloadBtn(t)))))),
+          h("td", { class: "num" }, t.files), h("td", { style: "white-space:nowrap" }, whereUsedBtn(t), unloadBtn(t) ? h("span", { style: "margin-left:12px" }, unloadBtn(t)) : null))))),
       standard);
   });
+  clearTimeout(slow);     // also when the read failed
 }
 
 // ------------------------------------------------------------------ Job
@@ -342,7 +367,10 @@ async function renderMachines() {
 const JOB_STATE = { loaded: "In machine", loaded_differs: "In machine, details differ",
   near: "Same cutter, different holder/stick-out", missing: "Not in machine", standard: "Standard tool, not loaded",
   unused: "Not used by any operation" };
-const LIB_ACTIONS = ["to_library", "add_to_library", "to_library_job_number", "load_standard", "add_to_unloaded"];
+const LIB_ACTIONS = ["to_library", "add_to_library", "add_to_library_pick", "to_library_job_number", "load_standard",
+  "load_standard_pick", "add_to_unloaded"];
+// a choice is an option id, or "<id>:<pocket>" for the "...a pocket you choose" options
+const baseId = (v) => String(v || "leave").split(":")[0];
 
 function renderJob() {
   if (!S.doc || !S.doc.hasCam) {
@@ -366,14 +394,15 @@ function renderJob() {
   let plan = null;
 
   const chosen = () => !plan ? [] : plan.rows.filter((r) => {
-    const v = choices[r.key];
-    return v && v !== "leave" && r.options.some((o) => o.id === v);
+    const v = baseId(choices[r.key]);
+    const o = r.options.find((x) => x.id === v);
+    return v !== "leave" && o && (!o.pick || choices[r.key].includes(":"));
   }).map((r) => [r.key, choices[r.key]]);
   const updateFooter = () => {
     const c = chosen();
     applyBtn.disabled = !c.length;
     applyBtn.textContent = !c.length ? "Choose actions above, then Apply"
-      : `Apply ${c.length} change(s)` + (c.some(([, v]) => LIB_ACTIONS.includes(v)) ? " (libraries are backed up first)" : "");
+      : `Apply ${c.length} change(s)` + (c.some(([, v]) => LIB_ACTIONS.includes(baseId(v))) ? " (libraries are backed up first)" : "");
   };
   const load = () => fill(body, async () => {
     const sel = checkedValues("jb-setups");
@@ -383,31 +412,44 @@ function renderJob() {
     allUnused.disabled = !plan.rows.some((r) => r.state === "unused");
     updateFooter();
     return jobView(plan, choices, updateFooter);
-  });
+  }, "Reading the job and the machine library (Cloud libraries can take a while)…");
   setups.addEventListener("change", load);
 
   const suggest = h("button", { class: "btn small", title: "Pick the usual sync action for each tool that needs one",
     onclick: () => {
       if (!plan) return;
       plan.rows.forEach((r) => { if (r.suggested) choices[r.key] = r.suggested; });
-      body.querySelectorAll("select[data-key]").forEach((x) => { x.value = choices[x.dataset.key] || "leave"; x.dispatchEvent(new Event("change")); });
+      body.querySelectorAll("select[data-key]").forEach((x) => { x.value = baseId(choices[x.dataset.key]); x.dispatchEvent(new Event("change")); });
     } }, "Use suggestions");
   const allUnused = h("button", { class: "btn small", title: "Mark every tool that no operation uses for removal from the job",
     onclick: () => {
       if (!plan) return;
       plan.rows.forEach((r) => { if (r.state === "unused") choices[r.key] = "remove"; });
-      body.querySelectorAll("select[data-key]").forEach((x) => { x.value = choices[x.dataset.key] || "leave"; x.dispatchEvent(new Event("change")); });
+      body.querySelectorAll("select[data-key]").forEach((x) => { x.value = baseId(choices[x.dataset.key]); x.dispatchEvent(new Event("change")); });
     } }, "Select all unused");
   const recheck = h("button", { class: "btn small", title: "Read the loaded library again, e.g. after editing it in Fusion's Tool Library",
     onclick: (e) => busy(e.target, async () => { await call("recheck"); render(); }) }, "↻ Re-check");
   applyBtn.addEventListener("click", () => busy(applyBtn, async () => {
+    // library writes can't be reverted from here, and removals delete tools: say what will happen
+    const picked = chosen().map(([k, v]) => {
+      const row = plan.rows.find((r) => r.key === k);
+      return { row, v, o: row.options.find((o) => o.id === baseId(v)) };
+    });
+    const careful = picked.filter(({ v, o }) => o.risky || LIB_ACTIONS.includes(baseId(v)));
+    if (careful.length) {
+      const lines = careful.map(({ row, v, o }) => `• ${row.tool.description || row.tool.type}: ` +
+        (v.includes(":") ? `${(o.short || o.label).replace(/, choose pocket…$/, "")} into T${v.split(":")[1]}` : o.label));
+      const more = picked.length - careful.length;
+      if (!confirm("Apply these changes?\n\n" + lines.join("\n") + (more ? `\n…and ${more} document change(s).` : "") +
+        "\n\nLibraries are backed up first. Revert undoes document changes only.")) return;
+    }
     const send = Object.fromEntries(chosen());
     // the labels shown: Apply is refused if a fresh read would do something else
-    const labels = Object.fromEntries(chosen().map(([k, v]) => [k, plan.rows.find((r) => r.key === k).options.find((o) => o.id === v).label]));
+    const labels = Object.fromEntries(chosen().map(([k, v]) => [k, plan.rows.find((r) => r.key === k).options.find((o) => o.id === baseId(v)).label]));
     const res = await call("applyJob", { machine_id: m.id, setups: checkedValues("jb-setups"), choices: send, labels });
     S.jobChoices.map = {};
     if (res.queued) { S.pendingLibrary = res.library; return; }   // onApplied reports both parts
-    toast(libraryMessage(res.library), libraryWarnings(res.library));
+    showResult(libraryMessage(res.library), libraryWarnings(res.library));
     render();
   }));
 
@@ -429,33 +471,78 @@ function libraryWarnings(lib) {
 }
 
 function jobView(r, choices, onChange) {
-  const kids = [h("div", {}, Object.entries(r.counts).map(([k, n]) => h("span", { class: "chip " + k }, `${JOB_STATE[k]}: ${n}`)))];
   const p = r.plan;
-  if (p) {
-    kids.push(h("div", { class: "muted" }, `${p.free} of ${p.pockets} pockets free · ${p.needed} tool(s) to load`,
+  // one summary line: status counts, then the pocket situation
+  const kids = [h("div", {}, Object.entries(r.counts).map(([k, n]) => h("span", { class: "chip " + k }, `${JOB_STATE[k]}: ${n}`)),
+    p ? h("span", { class: "muted" }, ` ${p.free} of ${p.pockets} pockets free · ${p.needed} to load`,
       p.unload.length ? ` · unload first: ${p.unload.map((t) => `${T(t.number)} ${t.description}`).join(", ")}` : "",
-      p.shortfall ? h("span", { class: "warn" }, ` · still ${p.shortfall} pocket(s) short`) : ""));
-  }
+      p.shortfall ? h("span", { class: "warn" }, ` · still ${p.shortfall} pocket(s) short`) : "") : null)];
   if (r.conflicts.length) {
     kids.push(h("details", {}, h("summary", { class: "warn" }, `${r.conflicts.length} number problem(s)`),
       h("ul", { class: "plain warn" }, r.conflicts.map((c) => h("li", {}, c.message)))));
   }
   if (r.readonly) kids.push(h("div", { class: "muted" }, "The machine's library is read-only, so tools can't be added to it."));
-  if (r.rows.some((x) => x.options.some((o) => o.label.includes("PERMANENT")))) {
-    kids.push(h("div", { class: "muted" }, "Options marked PERMANENT overwrite or move a tool in a Permanent pocket. Use suggestions never picks them."));
-  }
-  kids.push(h("table", { class: "job" },
-    h("tr", {}, ["Job tool", "Status", "Action"].map((x) => h("th", {}, x))),
-    r.rows.map((row) => {
+  // pockets picked in other rows, so each pocket list can say which are spoken for
+  const picks = () => Object.fromEntries(r.rows.filter((x) => String(choices[x.key] || "").includes(":"))
+    .map((x) => [choices[x.key].split(":")[1], x]));
+  const defaultPocket = (row) => {
+    const taken = picks();
+    const ok = (p) => !taken[p.number] || taken[p.number] === row;
+    // a standard tool's home pocket first, then the job's own number
+    const home = row.standard ? row.standard.home : row.numbers && row.numbers.number;
+    const want = r.freePockets.find((p) => p.number === home && ok(p));
+    return (want || r.freePockets.find((p) => ok(p) && !p.permanent) || r.freePockets.find(ok) || r.freePockets[0]).number;
+  };
+  const effects = [];
+  const refreshPockets = () => {
+    effects.forEach((f) => f());
+    const taken = picks();
+    document.querySelectorAll("select[data-pocket]").forEach((sel) => [...sel.options].forEach((opt) => {
+      const p = r.freePockets.find((x) => String(x.number) === opt.value);
+      const by = taken[opt.value];
+      opt.textContent = T(p.number) + (p.permanent ? " (PERMANENT pocket)" : "") +
+        (by && by.key !== sel.dataset.pocket ? ` (chosen for ${by.tool.description || by.tool.type})` : "");
+    }));
+  };
+  setTimeout(refreshPockets, 0);
+  const rowView = (row) => {
       const tr = h("tr", { class: row.state });
       let action;
       if (row.options.length) {
-        const cur = row.options.some((o) => o.id === choices[row.key]) ? choices[row.key] : "leave";
-        action = h("select", { "data-key": row.key, onchange: (e) => {
-          choices[row.key] = e.target.value;
-          tr.classList.toggle("chosen", e.target.value !== "leave");
+        const cur = row.options.some((o) => o.id === baseId(choices[row.key])) ? baseId(choices[row.key]) : "leave";
+        const pocketSel = !row.options.some((o) => o.pick) ? null : h("select", { "data-pocket": row.key, title: "Empty pockets in the machine library",
+          onchange: (e) => { choices[row.key] = `${baseId(choices[row.key])}:${e.target.value}`; refreshPockets(); onChange(); } },
+          r.freePockets.map((p) => h("option", { value: p.number }, T(p.number))));
+        const showPocket = (id) => {
+          const pick = !!(row.options.find((o) => o.id === id) || {}).pick;
+          if (!pocketSel) return;
+          pocketSel.classList.toggle("hidden", !pick);
+          if (pick && !String(choices[row.key]).includes(":")) choices[row.key] = `${id}:${defaultPocket(row)}`;
+          if (pick) pocketSel.value = String(choices[row.key]).split(":")[1];
+        };
+        // what the chosen option does, in full (the dropdown shows a short label)
+        const effect = h("div", { class: "effect" });
+        const showEffect = () => {
+          const v = choices[row.key] || "leave";
+          const o = row.options.find((x) => x.id === baseId(v));
+          const p = String(v).includes(":") ? r.freePockets.find((x) => String(x.number) === v.split(":")[1]) : null;
+          const text = !o || o.id === "leave" ? "" : p ? `Into empty pocket ${T(p.number)}${p.permanent ? " (a PERMANENT pocket)" : ""}; the job's tool is renumbered to match.`
+            : o.label !== (o.short || "").replace(/^⚠ /, "") ? o.label
+            : o.id === "remove" ? "Deletes this unused tool from the document (Revert undoes it)." : "";
+          effect.textContent = text;
+          effect.classList.toggle("risky", !!(o && o.risky) || !!(p && p.permanent));
+        };
+        action = h("span", {}, h("select", { "data-key": row.key, onchange: (e) => {
+          const id = e.target.value;
+          const keep = baseId(choices[row.key]) === id ? choices[row.key] : id;
+          choices[row.key] = keep;
+          showPocket(id);
+          tr.classList.toggle("chosen", id !== "leave");
+          refreshPockets();
           onChange();
-        } }, row.options.map((o) => h("option", { value: o.id, selected: o.id === cur }, o.label)));
+        } }, row.options.map((o) => h("option", { value: o.id, selected: o.id === cur }, o.short || o.label))), " ", pocketSel, effect);
+        effects.push(showEffect);
+        showPocket(cur);
         tr.classList.toggle("chosen", cur !== "leave");
       } else {
         action = h("span", { class: "muted" }, row.loaded ? `✓ In machine as ${T(row.loaded.number)}` : "—");
@@ -467,7 +554,15 @@ function jobView(r, choices, onChange) {
           diffList(row.diffs, "job", "machine")),
         h("td", {}, action));
       return tr;
-    })));
+  };
+  const head = () => h("tr", {}, ["Job tool", "Status", "Action"].map((x) => h("th", {}, x)));
+  const todo = r.rows.filter((x) => x.options.length), done = r.rows.filter((x) => !x.options.length);
+  kids.push(todo.length ? h("table", { class: "job" }, head(), todo.map(rowView))
+    : h("div", { class: "box" }, "✓ Nothing to do: every tool in the job matches the machine."));
+  if (done.length) {
+    kids.push(h("details", { class: "done" }, h("summary", { class: "muted" }, `${done.length} tool(s) already in the machine, nothing to do`),
+      h("table", { class: "job" }, head(), done.map(rowView))));
+  }
   return kids;
 }
 

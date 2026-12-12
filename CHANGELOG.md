@@ -38,6 +38,15 @@ Simpler palette. No features removed.
   pockets. The Machine tab can **Unload** a tool into it and **Load** one back. The Job tab
   recognises standard tools and offers **Load standard tool as T*n*** (home pocket if free),
   plus **Add to unloaded library**.
+- Job tab: **Add to machine library in a pocket you choose…** and **Load standard tool into
+  a pocket you choose…** add a second dropdown listing the machine's empty pockets. Apply is
+  refused if the pocket is no longer empty, or if two tools pick the same pocket.
+- Job tab layout: short dropdown labels, with the full effect of the chosen option under
+  it (in red for ⚠ risky options); tools with nothing to do are folded away; Apply asks to
+  confirm library writes and risky changes; results stay under the tabs until closed
+  instead of disappearing after a few seconds.
+- Slow library reads and writes show how long they have been running. Unload is styled as
+  a warning action, and changing a pocket's Permanent/Job status confirms it.
 - Options that overwrite, move or unload a Permanent tool are labelled PERMANENT and never
   picked by Use suggestions.
 - Fixed: when the machine's version of a tool had the same internal ID as the job's (the

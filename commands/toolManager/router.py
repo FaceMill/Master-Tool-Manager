@@ -451,6 +451,14 @@ class Router:
             s = ("PERMANENT T%d" if permanent(n) else "T%d") % n
             return s + (" " + (t.get("description") or t.get("type") or "tool") if t else "")
 
+        # empty pockets, for options where the user picks the pocket
+        limit = pockets or (max(by_number or [0]) + 10)
+        free = [{"number": n, "permanent": permanent(n)} for n in range(1, limit + 1) if n not in by_number]
+        pick_add = {"id": "add_to_library_pick", "label": "Add to machine library in a pocket you choose…",
+                    "pick": True}
+        if not free:
+            pick_add = None
+
         rows, std_taken = [], set()
         for r in rec["rows"]:
             key = r["tool"]["key"]
@@ -485,6 +493,8 @@ class Router:
                     else:
                         why = " (home T%d is kept for another of the job's tools)" % home
                 opts.append({"id": "load_standard", "label": "Load standard tool as %s%s" % (pocket(n), why)})
+                opts.append({"id": "load_standard_pick", "label": "Load standard tool into a pocket you choose…",
+                             "pick": True})
                 extra["standard"] = {"key": st["key"], "home": home, "pocket": n,
                                      "numbers": offsets.new_numbers(rule, st, n), "jobNumbers": job_numbers}
                 if not permanent(n):
@@ -506,9 +516,11 @@ class Router:
                 if not readonly and st is None:
                     opts.append({"id": "add_to_library", "label": "Add to machine library as %s%s" % (
                         pocket(planned["number"]) + label_t(planned)[len("T%d" % planned["number"]):], warn)})
+                    opts.append(pick_add)
             elif r["state"] == "missing" and not readonly and st is None:
                 opts.append({"id": "add_to_library", "label": "Add to machine library as %s%s" % (
                     pocket(planned["number"]) + label_t(planned)[len("T%d" % planned["number"]):], warn)})
+                opts.append(pick_add)
                 if not permanent(planned["number"]):
                     suggested = "add_to_library"
 
@@ -538,6 +550,7 @@ class Router:
                 opts.append({"id": "renumber", "label": "Renumber only, to %s%s" % (label_t(planned), warn)})
                 if suggested is None and r["state"] == "missing" and st is None and not permanent(planned["number"]):
                     suggested = "renumber"
+            opts = [dict(x, **self._short(x, lt, planned, cur, extra)) for x in opts if x is not None]
             rows.append(dict(r, state=state, key=key, options=opts if len(opts) > 1 else [], suggested=suggested,
                              current=cur, numbers=planned, libNumbers=nums(lt) if lt else None, **extra))
         counts = {}
@@ -549,11 +562,34 @@ class Router:
                 rows.append({"key": t["key"], "state": "unused", "tool": tool_model.summary(t), "loaded": None,
                              "diffs": [], "via": None, "suggested": None, "current": nums(t), "numbers": nums(t),
                              "libNumbers": None,
-                             "options": [{"id": "leave", "label": "Leave as is"},
-                                         {"id": "remove", "label": "Remove from job"}]})
+                             "options": [{"id": "leave", "label": "Leave as is", "short": "Leave as is"},
+                                         {"id": "remove", "label": "Remove from job",
+                                          "short": "Remove from job", "risky": True}]})
         return {"rows": rows, "counts": counts, "plan": rec["plan"], "readonly": readonly,
                 "conflicts": numbering.find_conflicts(job, loaded, o, pockets, offsets_rule=rule),
-                "machine": m["name"], "unloaded": bool(unl_url)}
+                "machine": m["name"], "unloaded": bool(unl_url), "freePockets": free}
+
+    @staticmethod
+    def _short(o, lt, planned, cur, extra):
+        """A short dropdown label for a Job option; the full label says everything it does and
+        is shown under the dropdown once chosen. risky: it overwrites, moves or removes a
+        Permanent tool, or removes a tool from the machine library."""
+        st = extra.get("standard") or {}
+        short = {
+            "leave": "Leave as is",
+            "from_library": lt and (("Use the machine's T%d instead" if o["label"].startswith("Use the machine's T")
+                                     else "Use the machine's version (T%d)") % lt["number"]),
+            "to_library": lt and ("Update machine library T%d from the job" % lt["number"]),
+            "add_to_library": "Add to machine library as T%d" % planned["number"],
+            "add_to_library_pick": "Add to machine library, choose pocket…",
+            "to_library_job_number": "Put in machine library as T%d" % cur["number"],
+            "load_standard": st.get("pocket") and ("Load standard tool as T%d" % st["pocket"]),
+            "load_standard_pick": "Load standard tool, choose pocket…",
+            "add_to_unloaded": "Add to unloaded library as T%d" % cur["number"],
+            "renumber": "Renumber only, to T%d" % planned["number"],
+        }.get(o["id"]) or o["label"]
+        risky = "PERMANENT" in o["label"] or "removed from the machine library" in o["label"]
+        return {"short": ("⚠ " if risky else "") + short, "risky": risky}
 
     def a_jobPlan(self, machine_id=None, setups=None):
         return self._job_plan(self.machine(machine_id), setups)
@@ -573,13 +609,29 @@ class Router:
         libraries.forget(url)                   # decide from a fresh read of the libraries
         if unl_url:
             libraries.forget(unl_url)
-        rows = {r["key"]: r for r in self._job_plan(m, setups)["rows"]}
-        for k, v in chosen.items():
+        plan = self._job_plan(m, setups)
+        rows = {r["key"]: r for r in plan["rows"]}
+        free = {p["number"] for p in plan["freePockets"]}
+        picked = {}         # {job tool key: pocket} for the "...a pocket you choose" options
+        for k, v in list(chosen.items()):
+            if ":" in v:    # "add_to_library_pick:12"
+                v, n = v.split(":", 1)
+                try:
+                    picked[k] = int(n)
+                except ValueError:
+                    raise UserError("Choose a pocket number.")
+                chosen[k] = v
             r = rows.get(k)
-            now = {o["id"]: o["label"] for o in r["options"]} if r else {}
-            if v not in now or (labels and k in labels and labels[k] != now[v]):
+            now = {o["id"]: o for o in r["options"]} if r else {}
+            if v not in now or (labels and k in labels and labels[k] != now[v]["label"]) \
+                    or (now[v].get("pick") and k not in picked):
                 raise UserError("The job or the machine library changed since this list was shown. "
                                 "Click Re-check and choose again.")
+            if k in picked and picked[k] not in free:
+                raise UserError("T%d is no longer an empty pocket in the machine library. Click Re-check "
+                                "and choose again." % picked[k])
+        rule = self.offsets_rule(m)
+        std_tools = {t["key"]: t for t in libraries.library_tools(unl_url, cached=True)} if unl_url else {}
         lib_tools = {t["key"]: t for t in libraries.library_tools(url, cached=True)}
         _, objs = document.doc_tools(self.cam())
         libs = {}
@@ -622,6 +674,10 @@ class Router:
                 L["replace"][libraries.index_of(lk)] = self._doc_copy(
                     objs[k], r["libNumbers"], lib_tools.get(lk, {}).get("mtm_id"))
                 target = r["libNumbers"]
+            elif v == "add_to_library_pick":
+                target = offsets.new_numbers(rule, r["current"], picked[k])
+                claim(pocket_of, target["number"], k, "T%d" % target["number"])
+                L["adds"].append(self._doc_copy(objs[k], target))
             elif v == "add_to_library":
                 if r["tool"]["asm"] not in added_asm:
                     added_asm.add(r["tool"]["asm"])
@@ -645,13 +701,17 @@ class Router:
                         U["adds"].extend(self._detached(lib(url).item(libraries.index_of(x))) for x in occ)
                 else:
                     L["adds"].append(new)
-            elif v == "load_standard":
+            elif v in ("load_standard", "load_standard_pick"):
                 st = r["standard"]
-                target = st["jobNumbers"]
-                claim(pocket_of, st["pocket"], k, "T%d" % st["pocket"])
+                if v == "load_standard":
+                    at, n, target = st["pocket"], st["numbers"], st["jobNumbers"]
+                else:
+                    at = picked[k]
+                    n = offsets.new_numbers(rule, std_tools[st["key"]], at)
+                    target = offsets.new_numbers(rule, r["current"], at)
+                claim(pocket_of, at, k, "T%d" % at)
                 claim(unl_writes, st["key"], k, "Standard tool T%d" % st["home"])
                 t = self._detached(lib(unl_url).item(libraries.index_of(st["key"])))
-                n = st["numbers"]
                 common.set_numbers(t, n["number"], n["length_offset"], n["diameter_offset"])
                 L["adds"].append(t)
                 U["drop"].add(libraries.index_of(st["key"]))

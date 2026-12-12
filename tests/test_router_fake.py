@@ -257,7 +257,8 @@ class RouterFlows(unittest.TestCase):
         self.assertEqual(ids["0"], ["leave", "from_library", "to_library", "to_library_job_number", "renumber"])
         self.assertEqual(rows["0"]["suggested"], "from_library")
         self.assertEqual(rows["2"]["state"], "missing")                       # the 5 mm tool
-        self.assertEqual(ids["2"], ["leave", "add_to_library", "to_library_job_number", "renumber"])
+        self.assertEqual(ids["2"], ["leave", "add_to_library", "add_to_library_pick", "to_library_job_number",
+                                    "renumber"])
         self.assertEqual(rows["2"]["suggested"], "add_to_library")
         self.assertEqual(rows["2"]["numbers"]["number"], 3)                   # next free pocket
         self.assertEqual(rows["3"]["state"], "near")                          # 10 mm, other holder
@@ -597,6 +598,62 @@ class RouterFlows(unittest.TestCase):
         self.assertEqual(unused(), [])
         self.assertEqual(sorted(t.raw["description"] for t in self.cam.documentToolLibrary.tools), before)
         self.assertEqual(ops[-1]._preset, "Steel")
+
+    # ---------------------------------------------- choosing the pocket
+    def test_plan_lists_empty_pockets_to_choose_from(self):
+        m = self.r.settings.machine()
+        self.call("setStatus", machine_id=m["id"], number=5, status="permanent")
+        plan = self.call("jobPlan")
+        self.assertEqual([(p["number"], p["permanent"]) for p in plan["freePockets"]],
+                         [(3, False), (5, True), (6, False)])                # 6 pockets; 1, 2, 4 loaded
+        row = next(r for r in plan["rows"] if r["tool"]["description"].endswith("#2"))
+        self.assertTrue(self.opt(row, "add_to_library_pick")["pick"])
+        self.assertNotEqual(row["suggested"], "add_to_library_pick")
+
+    def test_add_to_library_in_a_chosen_pocket(self):
+        row = self.job_rows()["2"]                                        # 5 mm, next free would be T3
+        res = self.call("applyJob", choices={row["key"]: "add_to_library_pick:6"},
+                        labels={row["key"]: self.opt(row, "add_to_library_pick")["label"]})
+        self.assertTrue(res["queued"])
+        self.assertTrue(self.lib_numbers()[6].endswith("#2"))
+        t6 = next(t for t in self.libs.store[LIB_URL].tools if t.raw["post-process"]["number"] == 6)
+        self.assertEqual((t6.raw["post-process"]["length-offset"], t6.raw["post-process"]["diameter-offset"]), (6, 6))
+        doc_t = next(t for t in self.cam.documentToolLibrary.tools if t.raw["description"].endswith("#2"))
+        self.assertEqual(doc_t.raw["post-process"]["number"], 6)
+
+    def test_chosen_pocket_must_be_empty_and_chosen_once(self):
+        rows = self.job_rows()
+        for v in ("add_to_library_pick:2", "add_to_library_pick:x", "add_to_library_pick"):
+            res = self.r.handle("applyJob", json.dumps({"choices": {rows["2"]["key"]: v}}))
+            self.assertIn("error", res, v)
+        res = self.r.handle("applyJob", json.dumps({"choices": {rows["2"]["key"]: "add_to_library_pick:5",
+                                                                rows["3"]["key"]: "add_to_library_pick:5"}}))
+        self.assertIn("target of two", res["error"])
+        self.assertEqual(sorted(self.lib_numbers()), [1, 2, 4])
+        self.assertEqual(self.applied, [])
+
+    def test_load_standard_tool_into_a_chosen_pocket(self):
+        self.with_unloaded(raw_tool(dc=5, number=6, desc="5mm standard"))
+        row = self.job_rows()["2"]
+        self.assertIn("load_standard_pick", [o["id"] for o in row["options"]])
+        self.call("applyJob", choices={row["key"]: "load_standard_pick:3"})
+        self.assertEqual(self.lib_numbers()[3], "5mm standard")
+        self.assertEqual(self.libs.store[UNL_URL].tools, [])
+        doc_t = next(t for t in self.cam.documentToolLibrary.tools if t.raw["description"].endswith("#2"))
+        self.assertEqual(doc_t.raw["post-process"]["number"], 3)
+
+    def test_options_have_short_labels_and_risky_ones_are_marked(self):
+        m = self.r.settings.machine()
+        self.call("setStatus", machine_id=m["id"], number=1, status="permanent")
+        row = self.job_rows()["2"]                  # 5 mm, T1 in the job; T1 is a Permanent pocket
+        jn = self.opt(row, "to_library_job_number")
+        self.assertEqual(jn["short"], "⚠ Put in machine library as T1")
+        self.assertTrue(jn["risky"])
+        self.assertIn("overwrites PERMANENT T1", jn["label"])            # the full effect
+        add = self.opt(row, "add_to_library")
+        self.assertEqual((add["short"], add["risky"]), ("Add to machine library as T3", False))
+        near = self.opt(self.job_rows()["3"], "from_library")
+        self.assertEqual(near["short"], "Use the machine's T2 instead")
 
     def test_unloaded_library_must_differ_from_loaded(self):
         m = self.r.settings.machine()
