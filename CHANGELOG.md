@@ -55,6 +55,18 @@ Simpler palette. No features removed.
   a warning action, and changing a pocket's Permanent/Job status confirms it.
 - Options that overwrite, move or unload a Permanent tool are labelled PERMANENT and never
   picked by Use suggestions.
+- From a third review, of chosen actions, Where used and the machine form:
+  - Fixed: every Cloud library was listed twice in library dropdowns (Fusion reports it under
+    Cloud and Network/Cloud with the same address).
+  - **Where used (*n*)** on the Machine tab counts as Where used does: when no file has the
+    same holder and stick-out, it counts files with the same cutter. It said (0) for a tool
+    Where used then found.
+  - **Use suggestions** sets every row: its suggestion, or *Leave as is*. It used to keep
+    earlier picks on rows without a suggestion.
+  - The Job tab opens the setups list when none is ticked, since its message says to tick one.
+  - Machine form: Pockets starts empty for a new machine and is filled from the chosen Fusion
+    machine; the per-machine **Use …** buttons are replaced by one for the chosen machine.
+  - Where used lists setups and T-numbers with spaces after the commas.
 - From a second review with real data:
   - Fixed: Compare printed "null" under an empty section (e.g. *Identical (0)*).
   - Job tab: a job tool numbered into a pocket that holds another tool says so on its row

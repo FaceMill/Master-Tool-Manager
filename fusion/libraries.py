@@ -87,6 +87,10 @@ def list_libraries(refresh=False):
             continue
         if root is not None:
             walk(root, name, ro, "", 0)
+    # Fusion can list a Cloud library under two locations (Cloud and Network/Cloud) with the
+    # same URL; keep the first
+    seen = set()
+    out = [x for x in out if not (x["url"] in seen or seen.add(x["url"]))]
     _cache = out
     return out
 

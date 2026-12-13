@@ -813,6 +813,24 @@ class RouterFlows(unittest.TestCase):
         self.assertEqual(t["files"], 1)
         self.assertEqual(len(self.call("whereUsed", asm=t["asm"])), 1)
 
+    def test_a_library_listed_under_two_locations_appears_once(self):
+        # Fusion lists Cloud libraries under Cloud and again under Network/Cloud, same URL
+        self.libs.urlByLocation = lambda loc: F.URL("toollibraryroot://Local")
+        libs = sys.modules["mtm.fusion.libraries"].list_libraries(refresh=True)
+        urls = [l["url"] for l in libs]
+        self.assertIn(LIB_URL, urls)
+        self.assertEqual(len(urls), len(set(urls)))
+
+    def test_machine_counts_fall_back_to_the_cutter_like_where_used(self):
+        idx = sys.modules["mtm.fusion.indexer"]
+        self.r.db.upsert_file("f1", "Part", "", "P", 1, idx.usage_rows(self.cam))
+        rows = {t["number"]: t for t in self.call("machineView")["rows"]}
+        self.assertEqual((rows[1]["files"], rows[1]["filesLoose"]), (1, False))   # same assembly
+        self.assertEqual((rows[2]["files"], rows[2]["filesLoose"]), (1, True))    # 10 mm, other holder
+        self.assertEqual((rows[4]["files"], rows[4]["filesLoose"]), (0, False))   # not used anywhere
+        hits = self.call("whereUsed", cutter=rows[2]["cutter"])
+        self.assertEqual((len(hits), hits[0]["setups"]), (1, "Op2"))
+
     # ---------------------------------------------------------------- setups on two machines
     def two_machines(self, shared_guid=None, preset=None):
         """Op1 on the Matsuura, Op2 on the HAAS; optionally an Op2 operation using a tool Op1 uses."""

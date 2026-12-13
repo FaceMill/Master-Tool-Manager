@@ -131,10 +131,10 @@ function machine() {
 }
 
 // the Fusion machines this document's setups use, plus the saved one
-function fusionMachineSelect(id, value, empty) {
+function fusionMachineSelect(id, value, empty, onchange) {
   const names = docMachineNames();
   if (value && !names.includes(value)) names.push(value);
-  return h("select", { id }, h("option", { value: "" }, empty), names.map((n) => h("option", { value: n, selected: n === value }, n)));
+  return h("select", { id, onchange }, h("option", { value: "" }, empty), names.map((n) => h("option", { value: n, selected: n === value }, n)));
 }
 
 function libSelect(id, value, { writableOnly = false, allowEmpty = true } = {}) {
@@ -177,8 +177,9 @@ function toolCell(t) {
 }
 
 // files: how many indexed files use the tool, when known
-function whereUsedBtn(t, files) {
-  return h("button", { class: "btn small", title: files == null ? "Find the files that use this tool" : `Used in ${files} indexed file(s)`,
+function whereUsedBtn(t, files, loose) {
+  return h("button", { class: "btn small", title: files == null ? "Find the files that use this tool"
+      : loose ? `No indexed file uses this holder and stick-out; ${files} use the same cutter` : `Used in ${files} indexed file(s)`,
     onclick: () => { S.locate = t; go("locator"); } }, files != null ? `Where used (${files})` : "Where used");
 }
 
@@ -298,7 +299,18 @@ async function renderMachines() {
   const m = machine();
   const docMachines = (S.doc && S.doc.machines) || [];
   const form = (mm) => {
-    mm = mm || { name: "", library_url: "", pockets: (docMachines[0] && docMachines[0].pockets) || 20 };
+    mm = mm || { name: "", library_url: "", pockets: null };
+    // the chosen Fusion machine's pocket count: filled in when Pockets is empty, offered otherwise
+    const fmPockets = h("span", {});
+    const offerPockets = () => {
+      const box = $("#m-pockets"), fm = $("#m-fm");
+      if (!box || !fm) return;
+      const x = docMachines.find((d) => d.name === fm.value && d.pockets);
+      if (x && !box.value) box.value = x.pockets;
+      fmPockets.replaceChildren(x && String(x.pockets) !== box.value
+        ? h("button", { class: "btn small", onclick: () => { box.value = x.pockets; offerPockets(); } }, `Use ${x.pockets} (from ${x.name})`) : "");
+    };
+    setTimeout(offerPockets, 0);
     return h("div", { class: "box" },
       h("h3", {}, mm.id ? "Edit machine" : "Add machine"),
       h("div", { class: "row" }, h("label", {}, "Name ", h("input", { type: "text", id: "m-name", value: mm.name }))),
@@ -313,11 +325,10 @@ async function renderMachines() {
           }) }, "↻ Refresh list")),
       h("div", { class: "row" }, "Unloaded (standard) tools library ", libSelect("m-unlib", mm.unloaded_library_url, { writableOnly: true }),
         h("span", { class: "muted" }, " optional: tools you keep for this machine that are not in it now; their T-number is their home pocket")),
-      h("div", { class: "row" }, "Fusion machine ", fusionMachineSelect("m-fm", mm.fusion_machine, "— any —"),
+      h("div", { class: "row" }, "Fusion machine ", fusionMachineSelect("m-fm", mm.fusion_machine, "— any —", offerPockets),
         h("span", { class: "muted" }, " optional: the Job tab ticks the setups that use it")),
-      h("div", { class: "row" }, h("label", {}, "Pockets ", h("input", { type: "number", id: "m-pockets", min: 1, value: mm.pockets || "" })),
-        docMachines.filter((x) => x.pockets).map((x) => h("button", { class: "btn small", onclick: () => { $("#m-pockets").value = x.pockets; } },
-          `Use ${x.name} (${x.pockets})`))),
+      h("div", { class: "row" }, h("label", {}, "Pockets ", h("input", { type: "number", id: "m-pockets", min: 1, value: mm.pockets || "", oninput: () => offerPockets() })),
+        " ", fmPockets),
       offsetsForm(offsetsRule(mm.id ? mm : null)),
       h("div", { class: "row" },
         h("button", { class: "btn primary", onclick: (e) => busy(e.target, async () => {
@@ -384,7 +395,7 @@ async function renderMachines() {
                 onclick: (e) => busy(e.target, async () => {
                   const res = await call("loadStandard", { machine_id: m.id, key: t.key, number: t.number });
                   moved(res, `Loaded ${t.description} into ${T(res.pocket)}.`);
-                }) }, `Load → ${T(t.loadTo)}`), whereUsedBtn(t, t.files)))))];
+                }) }, `Load → ${T(t.loadTo)}`), whereUsedBtn(t, t.files, t.filesLoose)))))];
     view(top,
       h("div", { class: "box" }, h("b", {}, `${r.rows.length} tool(s) loaded`), ` of ${m.pockets || "?"} pockets`, notes),
       h("table", { class: "pockets" },
@@ -397,7 +408,7 @@ async function renderMachines() {
           }) },
             h("option", { value: "permanent", selected: t.status === "permanent" }, "Permanent"),
             h("option", { value: "job", selected: t.status !== "permanent" }, "Job"))),
-          h("td", { class: "acts" }, whereUsedBtn(t, t.files), unloadBtn(t))))),
+          h("td", { class: "acts" }, whereUsedBtn(t, t.files, t.filesLoose), unloadBtn(t))))),
       standard);
   }, top);
 }
@@ -426,7 +437,8 @@ function renderJob() {
   // the user's unticked setups are kept across refreshes of the same document and machine
   const own = m.fusion_machine ? all.filter((s) => !setupMachine(s) || setupMachine(s) === m.fusion_machine) : all;
   const kept = S.jobOff && S.jobOff.doc === S.doc.name && S.jobOff.machine === m.id ? S.jobOff.names : null;
-  const setups = setupChecks("jb-setups", kept ? all.filter((s) => !kept.includes(s)) : own);
+  const ticked = kept ? all.filter((s) => !kept.includes(s)) : own;
+  const setups = setupChecks("jb-setups", ticked);
   const pickMachine = h("select", { title: "The machine to check the job against",
     onchange: (e) => busy(null, async () => { S.settings = await call("setActiveMachine", { id: e.target.value }); renderHeader(); render(); }) },
     (S.settings.machines || []).map((x) => h("option", { value: x.id, selected: x.id === m.id }, x.name)));
@@ -489,7 +501,8 @@ function renderJob() {
   const suggest = h("button", { class: "btn small", title: "Pick the usual sync action for each tool that needs one",
     onclick: () => {
       if (!plan) return;
-      plan.rows.forEach((r) => { if (r.suggested) choices[r.key] = r.suggested; });
+      // every row to its suggestion, or Leave as is
+      plan.rows.forEach((r) => { if (r.options.length) choices[r.key] = r.suggested || "leave"; });
       body.querySelectorAll("select[data-key]").forEach((x) => { x.value = baseId(choices[x.dataset.key]); x.dispatchEvent(new Event("change")); });
     } }, "Use suggestions");
   const allUnused = h("button", { class: "btn small", title: "Mark every tool that no operation uses for removal from the job",
@@ -524,7 +537,7 @@ function renderJob() {
     render();
   }));
 
-  view(h("div", { class: "row" }, h("label", {}, "Machine ", pickMachine), h("details", {}, setupSum, setups),
+  view(h("div", { class: "row" }, h("label", {}, "Machine ", pickMachine), h("details", { open: !ticked.length }, setupSum, setups),
       h("span", { style: "margin-left:auto" }, recheck)),
     link, leftOut, body, h("div", { class: "job-actions" }, applyBtn));
   load();

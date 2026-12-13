@@ -192,12 +192,19 @@ class Router:
     def a_machineView(self, machine_id=None):
         m = self.machine(machine_id)
         tools = self.loaded(m)
-        usage = self.db.usage_counts()
+        usage, by_cutter = self.db.usage_counts(), self.db.usage_counts("cutter_key")
+
+        def files(s):
+            # as Where used counts: the same holder and stick-out, or else the same cutter
+            n = usage.get(s["asm"], 0)
+            if n:
+                return n, False
+            return by_cutter.get(s["cutter"], 0), bool(by_cutter.get(s["cutter"]))
         rows = []
         for t in sorted(tools, key=lambda t: t["number"]):
             s = tool_model.summary(t)
             s["status"] = m.get("status", {}).get(str(t["number"]), "job")
-            s["files"] = usage.get(s["asm"], 0)
+            s["files"], s["filesLoose"] = files(s)
             rows.append(s)
         pockets = m.get("pockets") or 0
         used = {t["number"] for t in tools}
@@ -207,7 +214,7 @@ class Router:
             unloaded = []
             for t in sorted(libraries.library_tools(unl, cached=True), key=lambda t: t["number"]):
                 s = tool_model.summary(t)
-                s["files"] = usage.get(s["asm"], 0)
+                s["files"], s["filesLoose"] = files(s)
                 s["loadTo"] = self._free_pocket(m, tools, t["number"])
                 unloaded.append(s)
         return {
