@@ -168,6 +168,8 @@ function diffList(diffs, aLabel, bLabel) {
     h("div", {}, h("b", {}, d.label + ": "), `${fmt(d.a)} (${aLabel}) → ${fmt(d.b)} (${bLabel})`)));
 }
 
+const toolName = (t) => (t && (t.description || t.type)) || "";
+
 function toolCell(t) {
   if (!t) return h("span", { class: "muted" }, "—");
   return h("span", {}, h("b", {}, T(t.number)), " ", t.description || t.type,
@@ -356,7 +358,8 @@ async function renderMachines() {
   await loadView(gen, async () => {   // a failure building the tables shows Retry too
     const notes = [];
     if (r.empty.length) notes.push(h("div", {}, `Empty pockets (${r.empty.length}): ${pocketRanges(r.empty)}`));
-    if (r.over.length) notes.push(h("div", { class: "warn" }, `Above pocket count: ${pocketRanges(r.over)}`));
+    if (r.over.length) notes.push(h("div", { class: "warn" }, `Above pocket count: ${pocketRanges(r.over)}`,
+      !r.unloaded ? h("span", { class: "muted" }, ". To unload tools, choose an unloaded (standard) tools library: Edit machine.") : null));
     if (r.dupNumbers.length) notes.push(h("div", { class: "warn" }, `Numbers used twice: ${pocketRanges(r.dupNumbers)}`));
     const moved = (res, what) => {
       showResult(`${what}\n` + libraryMessage({ loaded: res.loaded, unloaded: res.unloaded }), res.loaded.warnings.length > 0);
@@ -370,7 +373,7 @@ async function renderMachines() {
         if (!confirm(msg)) return;
         moved(await call("unloadTool", { machine_id: m.id, key: t.key, number: t.number }), `Unloaded ${T(t.number)} ${t.description}.`);
       }) }, "Unload") : null;
-    const standard = !r.unloaded ? h("div", { class: "muted" }, "Tip: choose an unloaded (standard) tools library (Edit machine) to unload tools without losing them, and to load standard tools from the Job tab.")
+    const standard = !r.unloaded ? (r.over.length ? null : h("div", { class: "muted" }, "Tip: choose an unloaded (standard) tools library (Edit machine) to unload tools without losing them, and to load standard tools from the Job tab."))
       : [h("h3", {}, `Standard tools, not loaded (${r.unloaded.length})`),
         !r.unloaded.length ? h("div", { class: "muted" }, "None. Unload a tool above, or add a job's tool from the Job tab.")
           : h("table", { class: "pockets" },
@@ -544,11 +547,15 @@ function jobView(r, choices, onChange, tools) {
   // status counts, then the pocket situation on a line of its own
   const kids = [h("div", {}, Object.entries(r.counts).map(([k, n]) => h("span", { class: "chip " + k }, `${JOB_STATE[k]}: ${n}`))),
     p ? h("div", { class: "muted" }, `${p.free} of ${p.pockets} pockets free · ${p.needed} to load`,
-      p.unload.length ? ` · unload first: ${p.unload.map((t) => `${T(t.number)} ${t.description}`).join(", ")}` : "",
+      p.unload.length ? [" · unload first: ", h("span", { title: p.unload.map((t) => `${T(t.number)} ${t.description || t.type || ""}`).join("\n") },
+        p.unload.map((t) => T(t.number)).join(", "))] : "",
       p.shortfall ? h("span", { class: "warn" }, ` · still ${p.shortfall} pocket(s) short`) : "") : null];
-  if (r.conflicts.length) {
-    kids.push(h("details", {}, h("summary", { class: "warn" }, `${r.conflicts.length} number problem(s)`),
-      h("ul", { class: "plain warn" }, r.conflicts.map((c) => h("li", {}, c.message)))));
+  // a job tool numbered into a pocket that holds another tool is said on its row instead
+  const rowKeys = new Set(r.rows.map((x) => x.key));
+  const listed = r.conflicts.filter((c) => !(c.kind === "collides_with_loaded" && c.occupant && (c.keys || []).every((k) => rowKeys.has(k))));
+  if (listed.length) {
+    kids.push(h("details", {}, h("summary", { class: "warn" }, `${listed.length} number problem(s)`),
+      h("ul", { class: "plain warn" }, listed.map((c) => h("li", {}, c.message)))));
   }
   if (r.readonly) kids.push(h("div", { class: "muted" }, "The machine's library is read-only, so tools can't be added to it."));
   // pockets picked in other rows, so each pocket list can say which are spoken for
@@ -562,6 +569,8 @@ function jobView(r, choices, onChange, tools) {
     const want = r.freePockets.find((p) => p.number === home && ok(p));
     return (want || r.freePockets.find((p) => ok(p) && !p.permanent) || r.freePockets.find(ok) || r.freePockets[0]).number;
   };
+  // pockets with a different tool in them, for rows whose number they use
+  const occupied = (row) => r.conflicts.filter((c) => c.kind === "collides_with_loaded" && c.occupant && (c.keys || []).includes(row.key));
   const effects = [];
   const refreshPockets = () => {
     effects.forEach((f) => f());
@@ -618,7 +627,8 @@ function jobView(r, choices, onChange, tools) {
       }
       tr.append(h("td", {}, toolCell(row.tool)),
         h("td", {}, h("div", {}, JOB_STATE[row.state]),
-          row.loaded && row.state !== "loaded" ? h("div", { class: "muted" }, `Machine: ${T(row.loaded.number)} ${row.loaded.description || ""}`) : null,
+          row.loaded && row.state !== "loaded" ? h("div", { class: "muted" }, `Machine: ${T(row.loaded.number)}` + (toolName(row.loaded) === toolName(row.tool) ? "" : ` ${toolName(row.loaded)}`)) : null,
+          occupied(row).map((c) => h("div", { class: "warn" }, `${T(c.number)} in the machine holds ${c.occupant}`)),
           row.standard ? h("div", { class: "muted" }, `Standard tool, home ${T(row.standard.home)}` + (row.standard.pocket == null ? " · no free pocket to load it into" : "")) : null,
           diffList(row.diffs, "job", "machine")),
         h("td", {}, action));
@@ -640,7 +650,7 @@ function jobView(r, choices, onChange, tools) {
 function renderLibNumbering() {
   const out = h("div", {});
   view(h("div", { class: "muted" }, "Closes gaps in a library: numbers its tools 1…n in their current order and fixes H/D that break the machine's offset rule. To renumber a document, use the Job tab."),
-    h("div", { class: "row" }, libSelect("nb-lib", S.numLib, { writableOnly: true }),
+    h("div", { class: "row" }, libSelect("nb-lib", S.numLib || (machine() && machine().library_url), { writableOnly: true }),
       h("button", { class: "btn primary", onclick: (e) => busy(e.target, async () => {
         const args = { target: "library", url: (S.numLib = $("#nb-lib").value) };
         if (!args.url) throw new Error("Choose a library.");
@@ -737,15 +747,29 @@ function renderReplace() {
 }
 
 function replaceView(r) {
+  const used = r.doc.filter((t) => t.ops);
+  if (!used.length) return [h("div", { class: "box" }, "No tool in this document is used by an operation.")];
   const opt = (t, src) => h("option", { value: JSON.stringify({ source: src, key: t.key, url: src === "lib" ? S.repLib : null }) },
-    `${src === "lib" ? "[library] " : ""}${T(t.number)} ${t.description} · Ø${fmt(t.diameter)} · ${fmt(t.stickout)} · ${t.holder || "no holder"}`);
+    `${src === "lib" ? "[library] " : ""}${T(t.number)} ${toolName(t)} · Ø${fmt(t.diameter)} · stick-out ${fmt(t.stickout)} · ${t.holder || "no holder"}`);
+  const from = h("select", { id: "rp-from", onchange: () => fill() }, used.map((t) =>
+    h("option", { value: t.key }, `${T(t.number)} ${toolName(t)} (${t.ops} ops)`)));
+  const to = h("select", { id: "rp-to" });
+  const setups = h("div", {});
+  // the new tool can't be the one replaced; the setups ticked are the ones that use it
+  const fill = () => {
+    const f = used.find((t) => t.key === from.value);
+    to.replaceChildren(h("option", { value: "" }, "— choose the new tool —"),
+      ...r.doc.filter((t) => t.key !== f.key).map((t) => opt(t, "doc")), ...r.lib.map((t) => opt(t, "lib")));
+    setups.replaceChildren(setupChecks("rp-setups", f.setups && f.setups.length ? f.setups : null));
+  };
+  fill();
   return [
-    h("div", { class: "row" }, "Replace ", h("select", { id: "rp-from" }, r.doc.filter((t) => t.ops).map((t) =>
-      h("option", { value: t.key }, `${T(t.number)} ${t.description} (${t.ops} ops)`)))),
-    h("div", { class: "row" }, "with ", h("select", { id: "rp-to" }, r.doc.map((t) => opt(t, "doc")), r.lib.map((t) => opt(t, "lib")))),
-    setupChecks("rp-setups"),
+    h("div", { class: "row" }, "Replace ", from),
+    h("div", { class: "row" }, "with ", to),
+    setups,
     h("div", { class: "muted" }, "Presets are kept by name. If the new tool lacks a preset you'll get a warning and its default preset is used."),
     h("button", { class: "btn primary", onclick: (e) => busy(e.target, async () => {
+      if (!$("#rp-to").value) throw new Error("Choose the new tool.");
       const from = $("#rp-from").value, to = JSON.parse($("#rp-to").value);
       if (to.source === "doc" && to.key === from) throw new Error("Choose a different tool.");
       const all = (S.doc.setups || []), chosen = checkedValues("rp-setups");
@@ -786,13 +810,13 @@ async function renderCompare() {
   view(side("ca", last.a || { kind: "active" }), side("cb", last.b || { kind: "library", ref: machine() && machine().library_url }),
     h("button", { class: "btn primary", onclick: (e) => busy(e.target, async () => {
       const r = await call("compare", { a: get("ca"), b: get("cb") });
-      out.replaceChildren(...compareView(r));
+      out.replaceChildren(...compareView(r).filter((k) => k != null));
     }) }, "Compare"), out);
 }
 
 function compareView(r) {
   const simple = (title, cls, list) => [h("h3", {}, `${title} (${list.length})`), list.length ? h("table", {},
-    list.map((t) => h("tr", { class: cls }, h("td", {}, toolCell(t)), h("td", {}, whereUsedBtn(t))))) : null];
+    list.map((t) => h("tr", { class: cls }, h("td", {}, toolCell(t)), h("td", { class: "acts" }, whereUsedBtn(t))))) : null];
   return [
     ...simple("Only in A", "only", r.only_a),
     ...simple("Only in B", "only", r.only_b),

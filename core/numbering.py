@@ -68,6 +68,7 @@ def find_conflicts(doc_tools, loaded_tools=None, opts=None, pocket_count=None, o
                 out.append({"kind": "collides_with_loaded", "number": a["number"],
                             "message": "T%d here is %s, but the machine has %s in T%d" % (
                                 a["number"], mine, theirs, a["number"]),
+                            "occupant": _name(lt) or "a tool",
                             "keys": [a["key"]]})
 
     if offsets_rule is not None:

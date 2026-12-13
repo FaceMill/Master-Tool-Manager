@@ -186,9 +186,11 @@ nothing to do* below the table, so the tools that need a decision come first.
 3. **Regenerate** if a banner says toolpaths are out of date.
 4. Post as usual.
 
-Above the table, a line shows how many pockets are free and which Job tools to unload first
-(least used first), and any number problems that the rows don't already show (for example a
-job tool numbered into a pocket that holds another tool). To check only some setups, open **Setups** and
+Above the table, a line shows how many pockets are free and which pockets to unload first
+(least used first; hover for the tools' names), and any number problems that the rows don't
+already show. When a job tool's number is a pocket that holds another tool, its row says so,
+e.g. "T2 in the machine holds 0.0300" SEM 2FL". A new number above the machine's pocket count
+says *(above pocket count)* and is never suggested. To check only some setups, open **Setups** and
 untick the others.
 
 **Setups on different machines.** A document can have setups on different machines, for
@@ -234,7 +236,8 @@ library tool; if two match, merge them first in **Tools → Duplicates**.
   pocket is **Permanent** or **Job**, and its buttons. **Where used (*n*)** shows how many
   indexed files use the tool: (0) means none do, and no number means it isn't known yet.
 - Above it: the empty pockets, as ranges (T11–T15), tools numbered above the pocket count,
-  and numbers used twice in the library.
+  and numbers used twice in the library. Without an unloaded library there's no **Unload**;
+  the line about tools above the pocket count says where to choose one.
 - **Unload** (when the machine has an unloaded library) moves a tool to the unloaded
   library, with its pocket as its home. A Permanent tool asks for confirmation in stronger
   words.
@@ -252,14 +255,15 @@ Less frequent jobs, chosen with the buttons at the top:
   simply removed (after a backup). A group of copies with different T-numbers used on different machines
   starts unticked: they're usually kept apart on purpose, one per machine.
 - **Replace a tool:** choose a tool in the document and a replacement from the document or
-  any library, then choose the setups to apply it to. Operations move to the new tool and
+  any library (the list starts empty and leaves out the tool being replaced), then choose
+  the setups to apply it to. The setups that use the tool start ticked. Operations move to the new tool and
   keep their presets.
 - **Compare:** compare any two of the active document, another open document, a tool
   library, a tool library JSON file, or an earlier version of the active document (see
   [section 8](#8-where-used-and-indexing)). Results are grouped as *Only in A*, *Only in
   B*, *In both, with differences* (each differing field is shown) and *Identical*. The
   palette remembers your last choice for each document.
-- **Renumber library:** closes gaps, numbering a library's tools 1…n in their current
+- **Renumber library:** starts on the machine's library. Closes gaps, numbering a library's tools 1…n in their current
   order, and fixes H/D that break the machine's rule. Changes are refused if they would
   leave two tools with the same number.
 
