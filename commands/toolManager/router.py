@@ -604,8 +604,14 @@ class Router:
                              "options": [{"id": "leave", "label": "Leave as is", "short": "Leave as is"},
                                          {"id": "remove", "label": "Remove from job",
                                           "short": "Remove from job", "risky": True}]})
+        # number problems against the machine are left out for tools whose row already shows
+        # the machine's tool and the difference; problems within the job are kept
+        shown = {r["key"] for r in rows if r.get("loaded")}
+        conflicts = [c for c in numbering.find_conflicts(job, loaded, o, pockets, offsets_rule=rule)
+                     if not (c["kind"] in ("disagrees_with_machine", "collides_with_loaded")
+                             and set(c.get("keys") or []) <= shown)]
         return {"rows": rows, "counts": counts, "plan": rec["plan"], "readonly": readonly,
-                "conflicts": numbering.find_conflicts(job, loaded, o, pockets, offsets_rule=rule),
+                "conflicts": conflicts,
                 "machine": m["name"], "unloaded": bool(unl_url), "freePockets": free}
 
     @staticmethod

@@ -36,8 +36,10 @@ def field_diff(a, b, opts=None):
         add(k, label, ga, gb)
     if o["match_assembly"]:
         if identity.holder_key(a) != identity.holder_key(b):
-            out.append({"field": "holder", "label": "Holder",
-                        "a": _holder_label(a), "b": _holder_label(b)})
+            la, lb = _holder_label(a), _holder_label(b)
+            if la == lb:    # no product ID, so compared by shape: say what differs
+                lb += " (same name, different holder shape)"
+            out.append({"field": "holder", "label": "Holder", "a": la, "b": lb})
         if not identity.stickout_equal(a, b, o["stickout_tol"]):
             out.append({"field": "stickout", "label": "Length below holder",
                         "a": a.get("stickout"), "b": b.get("stickout")})

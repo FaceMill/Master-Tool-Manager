@@ -55,6 +55,19 @@ Simpler palette. No features removed.
   a warning action, and changing a pocket's Permanent/Job status confirms it.
 - Options that overwrite, move or unload a Permanent tool are labelled PERMANENT and never
   picked by Use suggestions.
+- Layout, from a review at the palette's real width:
+  - Machine tab: the pocket tables fit the palette (the Unload button was cut off), each
+    tool shown on one cell with its diameter, stick-out and holder; the file count moved
+    onto **Where used (*n*)**; empty pockets show as ranges; no scroll box inside the page.
+  - Job tab: **Use suggestions** and **Select all unused** sit above the Action column
+    (Select all unused only when there are unused tools); the pocket count has its own
+    line; setups left out are grouped by machine; a linked machine's setup summary doesn't
+    repeat its name; the folded and main tables line up.
+  - Job tab number problems leave out what the rows already show. "T36 here is X, but the
+    machine has X in T36" now says "a different X" when the names match.
+  - Holders that share a name but differ in shape say "same name, different holder shape".
+  - A tab that fails to load shows the error and a **Retry** button instead of staying on
+    "Loading…".
 - Fixed: a tool added to the document could be taken for another one. Fusion doesn't
   always add a tool at the end of the document's list, and operations being moved to the
   new tool could go to a different tool (seen in Fusion when copying a spot drill: its

@@ -265,6 +265,18 @@ class RouterFlows(unittest.TestCase):
         self.assertEqual(ids["3"][:3], ["leave", "from_library", "add_to_library"])
         self.assertIsNone(rows["3"]["suggested"])
 
+    def test_job_number_problems_leave_out_what_the_rows_show(self):
+        # the 6 mm copies are T7/T9 here but T1 in the machine, and the 10 mm (other holder) is T2
+        # in both: each row already shows the machine's tool, so only problems within the job stay
+        conflicts = self.call("jobPlan")["conflicts"]
+        kinds = {c["kind"] for c in conflicts}
+        self.assertNotIn("disagrees_with_machine", kinds)
+        # only the 5 mm tool, not in the machine, is still said to collide with what's in T1
+        self.assertEqual([c["keys"] for c in conflicts if c["kind"] == "collides_with_loaded"], [["doc:2"]])
+        self.assertIn("multiple_numbers", kinds)                           # the 6 mm has two numbers
+        rec = {c["kind"] for c in self.call("reconcile")["conflicts"]}     # elsewhere they're still listed
+        self.assertIn("collides_with_loaded", rec)
+
     def test_job_add_to_library_renumbers_job_tool_to_the_same_pocket(self):
         key = self.job_rows()["2"]["key"]
         res = self.call("applyJob", choices={key: "add_to_library"})
