@@ -604,8 +604,23 @@ class Router:
                              "options": [{"id": "leave", "label": "Leave as is", "short": "Leave as is"},
                                          {"id": "remove", "label": "Remove from job",
                                           "short": "Remove from job", "risky": True}]})
+        # number problems against the machine are left out for tools whose row already shows
+        # the machine's tool and the difference; problems within the job are kept
+        # (a collision only when the row's machine tool is the one in that pocket: a "near" row can
+        # point at a matched tool in another pocket while a different tool sits in the job's number)
+        shown = {r["key"]: r["loaded"].get("number") for r in rows if r.get("loaded")}
+
+        def already_shown(c):
+            keys = c.get("keys") or []
+            if not keys or c["kind"] not in ("disagrees_with_machine", "collides_with_loaded"):
+                return False
+            if c["kind"] == "disagrees_with_machine":
+                return all(k in shown for k in keys)
+            return all(k in shown and shown[k] == c["number"] for k in keys)
+        conflicts = [c for c in numbering.find_conflicts(job, loaded, o, pockets, offsets_rule=rule)
+                     if not already_shown(c)]
         return {"rows": rows, "counts": counts, "plan": rec["plan"], "readonly": readonly,
-                "conflicts": numbering.find_conflicts(job, loaded, o, pockets, offsets_rule=rule),
+                "conflicts": conflicts,
                 "machine": m["name"], "unloaded": bool(unl_url), "freePockets": free}
 
     @staticmethod

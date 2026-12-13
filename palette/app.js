@@ -71,6 +71,17 @@ async function busy(btn, fn) {
   finally { clearInterval(timer); if (btn) { btn.disabled = false; btn.textContent = label; } }
 }
 
+// Load what a tab needs; a failure replaces the tab's "Loading…" with the error and a Retry
+// button (unless the user has moved on to another tab).
+async function loadView(gen, fn, ...keep) {
+  try { return await fn(); }
+  catch (e) {
+    if (!stale(gen)) view(...keep, h("div", { class: "box warn" }, e.message || String(e), " ",
+      h("button", { class: "btn small", onclick: () => render() }, "Retry")));
+    return null;
+  }
+}
+
 // A result that stays until closed (toasts disappear after a few seconds).
 function showResult(text, error) {
   const el = $("#result");
@@ -163,8 +174,20 @@ function toolCell(t) {
     h("div", { class: "muted" }, `Ø${fmt(t.diameter)} · stick-out ${fmt(t.stickout)} · ${t.holder || "no holder"}`));
 }
 
-function whereUsedBtn(t) {
-  return h("button", { class: "btn small", onclick: () => { S.locate = t; go("locator"); } }, "Where used");
+// files: how many indexed files use the tool, when known
+function whereUsedBtn(t, files) {
+  return h("button", { class: "btn small", title: files == null ? "Find the files that use this tool" : `Used in ${files} indexed file(s)`,
+    onclick: () => { S.locate = t; go("locator"); } }, files != null ? `Where used (${files})` : "Where used");
+}
+
+// pocket numbers as short ranges: "T2, T7, T11–T15"
+function pocketRanges(nums) {
+  const out = [];
+  [...new Set(nums)].sort((a, b) => a - b).forEach((n) => {
+    const last = out[out.length - 1];
+    if (last && n === last[1] + 1) last[1] = n; else out.push([n, n]);
+  });
+  return out.map(([a, b]) => a === b ? T(a) : b === a + 1 ? `${T(a)}, ${T(b)}` : `${T(a)}–${T(b)}`).join(", ");
 }
 
 function needDoc() {
@@ -327,14 +350,14 @@ async function renderMachines() {
   view(top, h("div", { class: "muted" }, "Loading loaded tools…"));
   const gen = S.gen;
   const slow = setTimeout(() => { if (!stale(gen)) view(top, h("div", { class: "muted" }, "Reading the machine's libraries (Cloud libraries can take a while)…")); }, 1500);
-  await busy(null, async () => {
-    const r = await call("machineView", { machine_id: m.id });
-    clearTimeout(slow);
-    if (stale(gen)) return;
+  const r = await loadView(gen, () => call("machineView", { machine_id: m.id }), top);
+  clearTimeout(slow);
+  if (!r || stale(gen)) return;
+  await loadView(gen, async () => {   // a failure building the tables shows Retry too
     const notes = [];
-    if (r.empty.length) notes.push(h("div", {}, `Empty pockets: ${r.empty.map(T).join(", ")}`));
-    if (r.over.length) notes.push(h("div", { class: "warn" }, `Above pocket count: ${r.over.map(T).join(", ")}`));
-    if (r.dupNumbers.length) notes.push(h("div", { class: "warn" }, `Numbers used twice: ${r.dupNumbers.map(T).join(", ")}`));
+    if (r.empty.length) notes.push(h("div", {}, `Empty pockets (${r.empty.length}): ${pocketRanges(r.empty)}`));
+    if (r.over.length) notes.push(h("div", { class: "warn" }, `Above pocket count: ${pocketRanges(r.over)}`));
+    if (r.dupNumbers.length) notes.push(h("div", { class: "warn" }, `Numbers used twice: ${pocketRanges(r.dupNumbers)}`));
     const moved = (res, what) => {
       showResult(`${what}\n` + libraryMessage({ loaded: res.loaded, unloaded: res.unloaded }), res.loaded.warnings.length > 0);
       render();
@@ -350,34 +373,30 @@ async function renderMachines() {
     const standard = !r.unloaded ? h("div", { class: "muted" }, "Tip: choose an unloaded (standard) tools library (Edit machine) to unload tools without losing them, and to load standard tools from the Job tab.")
       : [h("h3", {}, `Standard tools, not loaded (${r.unloaded.length})`),
         !r.unloaded.length ? h("div", { class: "muted" }, "None. Unload a tool above, or add a job's tool from the Job tab.")
-          : h("div", { class: "scroll" }, h("table", {},
-            h("tr", {}, ["Home", "Tool", "Ø", "Stick-out", "Holder", "Files", ""].map((x) => h("th", {}, x))),
+          : h("table", { class: "pockets" },
+            h("tr", {}, h("th", {}, "Tool (T = its home pocket)"), h("th", {}, "")),
             r.unloaded.map((t) => h("tr", {},
-              h("td", { class: "num" }, T(t.number)), h("td", {}, t.description || t.type),
-              h("td", { class: "num" }, fmt(t.diameter)), h("td", { class: "num" }, fmt(t.stickout)), h("td", {}, t.holder || "–"),
-              h("td", { class: "num" }, t.files),
-              h("td", {}, t.loadTo == null ? h("span", { class: "muted" }, "No free pocket") : h("button", { class: "btn small", title: t.loadTo === t.number ? "Load into its home pocket" : `Home ${T(t.number)} is taken; loads into the first empty pocket`,
+              h("td", {}, toolCell(t)),
+              h("td", { class: "acts" }, t.loadTo == null ? h("span", { class: "muted" }, "No free pocket") : h("button", { class: "btn small", title: t.loadTo === t.number ? "Load into its home pocket" : `Home ${T(t.number)} is taken; loads into the first empty pocket`,
                 onclick: (e) => busy(e.target, async () => {
                   const res = await call("loadStandard", { machine_id: m.id, key: t.key, number: t.number });
                   moved(res, `Loaded ${t.description} into ${T(res.pocket)}.`);
-                }) }, `Load → ${T(t.loadTo)}`), " ", whereUsedBtn(t))))))];
+                }) }, `Load → ${T(t.loadTo)}`), whereUsedBtn(t, t.files)))))];
     view(top,
       h("div", { class: "box" }, h("b", {}, `${r.rows.length} tool(s) loaded`), ` of ${m.pockets || "?"} pockets`, notes),
-      h("div", { class: "scroll" }, h("table", {},
-        h("tr", {}, ["T", "Tool", "Ø", "Stick-out", "Holder", "Status", "Files", ""].map((x) => h("th", {}, x))),
+      h("table", { class: "pockets" },
+        h("tr", {}, ["Tool", "Pocket", ""].map((x) => h("th", {}, x))),
         r.rows.map((t) => h("tr", {},
-          h("td", { class: "num" }, T(t.number)), h("td", {}, t.description || t.type),
-          h("td", { class: "num" }, fmt(t.diameter)), h("td", { class: "num" }, fmt(t.stickout)), h("td", {}, t.holder || "–"),
-          h("td", {}, h("select", { onchange: (e) => busy(null, async () => {
+          h("td", {}, toolCell(t)),
+          h("td", {}, h("select", { title: "Permanent pockets are never suggested for unloading or overwriting", onchange: (e) => busy(null, async () => {
             await call("setStatus", { machine_id: m.id, number: t.number, status: e.target.value });
             toast(`${T(t.number)} marked ${e.target.value === "permanent" ? "Permanent" : "Job"}`);
           }) },
             h("option", { value: "permanent", selected: t.status === "permanent" }, "Permanent"),
             h("option", { value: "job", selected: t.status !== "permanent" }, "Job"))),
-          h("td", { class: "num" }, t.files), h("td", { style: "white-space:nowrap" }, whereUsedBtn(t), unloadBtn(t) ? h("span", { style: "margin-left:12px" }, unloadBtn(t)) : null))))),
+          h("td", { class: "acts" }, whereUsedBtn(t, t.files), unloadBtn(t))))),
       standard);
-  });
-  clearTimeout(slow);     // also when the read failed
+  }, top);
 }
 
 // ------------------------------------------------------------------ Job
@@ -440,11 +459,17 @@ function renderJob() {
     const sel = checkedValues("jb-setups");
     S.jobOff = { doc: S.doc.name, machine: m.id, names: all.filter((x) => !sel.includes(x)) };
     const on = [...new Set(sel.map(setupMachine).filter(Boolean))];
+    // a linked machine's picker already says which setups these are; otherwise name their machines
     setupSum.textContent = (sel.length === all.length ? `Setups: all ${all.length}` : `Setups: ${sel.length} of ${all.length}`) +
-      (on.length && docMachineNames().length > 1 ? ` (${on.join(", ")})` : "");
-    const other = all.filter((s) => !sel.includes(s) && setupMachine(s) && setupMachine(s) !== m.fusion_machine);
-    leftOut.textContent = other.length && m.fusion_machine ? other.map((s) => `${s} is on ${setupMachine(s)}`).join("; ") +
-      ": switch machine to check " + (other.length > 1 ? "them." : "it.") : "";
+      (!m.fusion_machine && on.length && docMachineNames().length > 1 ? ` (${on.join(", ")})` : "");
+    // setups left out because they're on another machine, grouped by machine
+    const other = {};
+    all.filter((s) => !sel.includes(s) && setupMachine(s) && setupMachine(s) !== m.fusion_machine)
+      .forEach((s) => (other[setupMachine(s)] = other[setupMachine(s)] || []).push(s));
+    const groups = Object.entries(other);
+    const and = (xs) => xs.length > 1 ? xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1] : xs[0];
+    leftOut.textContent = groups.length && m.fusion_machine ? groups.map(([mc, ss]) => `${and(ss)} ${ss.length > 1 ? "are" : "is"} on ${mc}`).join("; ") +
+      ": switch machine to check " + (groups.length > 1 || groups[0][1].length > 1 ? "them." : "it.") : "";
     if (!sel.length) {
       plan = null; updateFooter();
       return h("div", { class: "box" }, m.fusion_machine && !own.length
@@ -452,9 +477,9 @@ function renderJob() {
         : "Tick at least one setup.");
     }
     plan = await call("jobPlan", { machine_id: m.id, setups: sel });
-    allUnused.disabled = !plan.rows.some((r) => r.state === "unused");
+    allUnused.hidden = !plan.rows.some((r) => r.state === "unused");
     updateFooter();
-    return jobView(plan, choices, updateFooter);
+    return jobView(plan, choices, updateFooter, [suggest, allUnused]);
   }, "Reading the job and the machine library (Cloud libraries can take a while)…");
   setups.addEventListener("change", load);
 
@@ -497,7 +522,7 @@ function renderJob() {
   }));
 
   view(h("div", { class: "row" }, h("label", {}, "Machine ", pickMachine), h("details", {}, setupSum, setups),
-      h("span", { style: "margin-left:auto" }, suggest, " ", allUnused, " ", recheck)),
+      h("span", { style: "margin-left:auto" }, recheck)),
     link, leftOut, body, h("div", { class: "job-actions" }, applyBtn));
   load();
 }
@@ -513,13 +538,14 @@ function libraryWarnings(lib) {
   return !!lib && [lib.loaded, lib.unloaded].some((x) => x && x.warnings.length > 0);
 }
 
-function jobView(r, choices, onChange) {
+// tools: buttons for the Action column's header (Use suggestions, Select all unused)
+function jobView(r, choices, onChange, tools) {
   const p = r.plan;
-  // one summary line: status counts, then the pocket situation
-  const kids = [h("div", {}, Object.entries(r.counts).map(([k, n]) => h("span", { class: "chip " + k }, `${JOB_STATE[k]}: ${n}`)),
-    p ? h("span", { class: "muted" }, ` ${p.free} of ${p.pockets} pockets free · ${p.needed} to load`,
+  // status counts, then the pocket situation on a line of its own
+  const kids = [h("div", {}, Object.entries(r.counts).map(([k, n]) => h("span", { class: "chip " + k }, `${JOB_STATE[k]}: ${n}`))),
+    p ? h("div", { class: "muted" }, `${p.free} of ${p.pockets} pockets free · ${p.needed} to load`,
       p.unload.length ? ` · unload first: ${p.unload.map((t) => `${T(t.number)} ${t.description}`).join(", ")}` : "",
-      p.shortfall ? h("span", { class: "warn" }, ` · still ${p.shortfall} pocket(s) short`) : "") : null)];
+      p.shortfall ? h("span", { class: "warn" }, ` · still ${p.shortfall} pocket(s) short`) : "") : null];
   if (r.conflicts.length) {
     kids.push(h("details", {}, h("summary", { class: "warn" }, `${r.conflicts.length} number problem(s)`),
       h("ul", { class: "plain warn" }, r.conflicts.map((c) => h("li", {}, c.message)))));
@@ -598,9 +624,10 @@ function jobView(r, choices, onChange) {
         h("td", {}, action));
       return tr;
   };
-  const head = () => h("tr", {}, ["Job tool", "Status", "Action"].map((x) => h("th", {}, x)));
+  const head = (acts) => h("tr", {}, h("th", {}, "Job tool"), h("th", {}, "Status"),
+    h("th", {}, "Action", acts ? h("span", { class: "th-tools" }, acts) : null));
   const todo = r.rows.filter((x) => x.options.length), done = r.rows.filter((x) => !x.options.length);
-  kids.push(todo.length ? h("table", { class: "job" }, head(), todo.map(rowView))
+  kids.push(todo.length ? h("table", { class: "job" }, head(tools), todo.map(rowView))
     : h("div", { class: "box" }, "✓ Nothing to do: every tool in the job matches the machine."));
   if (done.length) {
     kids.push(h("details", { class: "done" }, h("summary", { class: "muted" }, `${done.length} tool(s) already in the machine, nothing to do`),
@@ -731,7 +758,7 @@ function replaceView(r) {
 async function renderCompare() {
   view(h("div", { class: "muted" }, "Loading…"));
   const gen = S.gen;
-  const src = await busy(null, () => call("compareSources"));
+  const src = await loadView(gen, () => call("compareSources"));
   if (!src || stale(gen)) return;
   const last = src.last || {};
   const side = (id, def) => {
@@ -781,7 +808,7 @@ function compareView(r) {
 async function renderLocator() {
   view(h("div", { class: "muted" }, "Loading…"));
   const gen = S.gen;
-  const p = await busy(null, () => call("projects"));
+  const p = await loadView(gen, () => call("projects"));
   if (!p || stale(gen)) return;
   const chosen = new Set(p.chosen.map((x) => x.id));
   const st = p.stats;

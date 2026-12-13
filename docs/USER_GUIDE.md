@@ -149,7 +149,7 @@ Tools that already match the machine are folded under *n tool(s) already in the 
 nothing to do* below the table, so the tools that need a decision come first.
 
 1. Choose an action for each tool that needs one. Every dropdown starts on **Leave as is**.
-   Click **Use suggestions** to fill in the usual choice: *Use the machine's version* for
+   Click **Use suggestions** (above the Action column) to fill in the usual choice: *Use the machine's version* for
    tools that differ, *Load standard tool* for standard tools, and *Add to machine library*
    for other tools that aren't loaded. It never picks *Put in machine library as T*n**,
    *Remove from job*, or anything marked PERMANENT.
@@ -177,7 +177,8 @@ nothing to do* below the table, so the tools that need a decision come first.
    - **Add to unloaded library** saves the job's tool as a new standard tool, with the job's
      number as its home pocket. Nothing is loaded.
    - **Remove from job** deletes an unused tool from the document's tool list. Click
-     **Select all unused** to mark every unused tool at once. Tools that operations use
+     **Select all unused** (above the Action column, shown when there are unused tools) to
+     mark every unused tool at once. Tools that operations use
      can't be removed, only replaced.
    - After any of these, the job's tool has the same T-number as its pocket in the machine,
      so you never need to renumber separately. **Renumber only** is there for when you just
@@ -186,7 +187,8 @@ nothing to do* below the table, so the tools that need a decision come first.
 4. Post as usual.
 
 Above the table, a line shows how many pockets are free and which Job tools to unload first
-(least used first), and any number problems. To check only some setups, open **Setups** and
+(least used first), and any number problems that the rows don't already show (for example a
+job tool numbered into a pocket that holds another tool). To check only some setups, open **Setups** and
 untick the others.
 
 **Setups on different machines.** A document can have setups on different machines, for
@@ -228,10 +230,11 @@ stay on the same document, and cleared after Apply. Only one job tool can update
 library tool; if two match, merge them first in **Tools → Duplicates**.
 
 ### Machine
-- The pocket table lists T-number, tool, diameter (Ø), stick-out, holder, **Status**
-  (Permanent or Job) and **Files**, which is how many indexed files use the tool.
-- It also lists empty pockets, tools numbered above the pocket count, and numbers used
-  twice in the library.
+- The pocket table lists each tool (T-number, diameter, stick-out and holder), whether its
+  pocket is **Permanent** or **Job**, and its buttons. **Where used (*n*)** shows how many
+  indexed files use the tool: (0) means none do, and no number means it isn't known yet.
+- Above it: the empty pockets, as ranges (T11–T15), tools numbered above the pocket count,
+  and numbers used twice in the library.
 - **Unload** (when the machine has an unloaded library) moves a tool to the unloaded
   library, with its pocket as its home. A Permanent tool asks for confirmation in stronger
   words.
@@ -333,7 +336,7 @@ that the add-in builds from your Fusion files.
 - Every time you **save** a document while the add-in is running, it's indexed
   automatically.
 
-On the Machine tab, the **Files** column comes from the index, and so does the
+On the Machine tab, the file count on **Where used (*n*)** comes from the index, and so does the
 least-used order in the load plan. A **Where used** button next to a tool lists the files
 that use it, with their setups, operation counts and T-numbers, and an **Open** button.
 

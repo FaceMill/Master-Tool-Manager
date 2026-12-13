@@ -265,6 +265,31 @@ class RouterFlows(unittest.TestCase):
         self.assertEqual(ids["3"][:3], ["leave", "from_library", "add_to_library"])
         self.assertIsNone(rows["3"]["suggested"])
 
+    def test_job_number_problems_leave_out_what_the_rows_show(self):
+        # the 6 mm copies are T7/T9 here but T1 in the machine, and the 10 mm (other holder) is T2
+        # in both: each row already shows the machine's tool, so only problems within the job stay
+        conflicts = self.call("jobPlan")["conflicts"]
+        kinds = {c["kind"] for c in conflicts}
+        self.assertNotIn("disagrees_with_machine", kinds)
+        # only the 5 mm tool, not in the machine, is still said to collide with what's in T1
+        self.assertEqual([c["keys"] for c in conflicts if c["kind"] == "collides_with_loaded"], [["doc:2"]])
+        self.assertIn("multiple_numbers", kinds)                           # the 6 mm has two numbers
+        rec = {c["kind"] for c in self.call("reconcile")["conflicts"]}     # elsewhere they're still listed
+        self.assertIn("collides_with_loaded", rec)
+
+    def test_job_collision_kept_when_the_row_points_at_another_pocket(self):
+        # the machine's 10 mm is now in T5 and an unrelated 8 mm sits in T2: the job's 10 mm
+        # (other holder) row points at T5, so the T2 collision is not shown by the row
+        self.libs.store[LIB_URL] = F.ToolLibrary([
+            F.Tool(raw_tool(dc=6, number=1, presets=("Alu", "Steel"))),
+            F.Tool(raw_tool(dc=8, number=2)),
+            F.Tool(raw_tool(dc=10, number=5)),
+        ])
+        plan = self.call("jobPlan")
+        row = {r["key"]: r for r in plan["rows"]}["doc:3"]
+        self.assertEqual(row["loaded"]["number"], 5)
+        self.assertIn(["doc:3"], [c["keys"] for c in plan["conflicts"] if c["kind"] == "collides_with_loaded"])
+
     def test_job_add_to_library_renumbers_job_tool_to_the_same_pocket(self):
         key = self.job_rows()["2"]["key"]
         res = self.call("applyJob", choices={key: "add_to_library"})

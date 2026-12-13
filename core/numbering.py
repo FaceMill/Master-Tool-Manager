@@ -17,6 +17,10 @@ def _first_use_sort(t):
     return (fu is None, fu if fu is not None else 0, t.get("number") or 0)
 
 
+def _name(t):
+    return t.get("description") or t.get("type") or None
+
+
 def find_conflicts(doc_tools, loaded_tools=None, opts=None, pocket_count=None, offsets_rule=None):
     o = identity.opts_with_defaults(opts)
     out = []
@@ -55,10 +59,15 @@ def find_conflicts(doc_tools, loaded_tools=None, opts=None, pocket_count=None, o
                             "keys": [a["key"]]})
             elif not (b is not None and p["physical"]) and a["number"] in loaded_numbers:
                 lt = loaded_numbers[a["number"]]
+                mine, theirs = _name(a), _name(lt)
+                if theirs is None:
+                    theirs = "a different tool"
+                elif mine == theirs:    # same name: the holder, stick-out or cutter differs
+                    theirs = "a different " + theirs
+                mine = mine or "a tool"
                 out.append({"kind": "collides_with_loaded", "number": a["number"],
                             "message": "T%d here is %s, but the machine has %s in T%d" % (
-                                a["number"], a["description"] or "a tool",
-                                lt["description"] or "a different tool", a["number"]),
+                                a["number"], mine, theirs, a["number"]),
                             "keys": [a["key"]]})
 
     if offsets_rule is not None:

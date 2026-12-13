@@ -141,6 +141,13 @@ class CompareTests(unittest.TestCase):
         r = diff.field_diff(norm(raw_tool(presets=("Alu",)), "a"), norm(raw_tool(presets=("Alu", "Steel")), "b"))
         self.assertEqual([d["field"] for d in r], ["presets"])
 
+    def test_same_named_holders_with_different_shapes_say_so(self):
+        h1 = dict(HOLDER_A, **{"product-id": "", "vendor": "", "description": "BT40-GSK10-90"})
+        h2 = dict(h1, segments=[{"height": 45, "lower-diameter": 50, "upper-diameter": 50}])
+        r = diff.field_diff(norm(raw_tool(holder=h1), "a"), norm(raw_tool(holder=h2), "b"))
+        hd = next(d for d in r if d["field"] == "holder")
+        self.assertEqual((hd["a"], hd["b"]), ("BT40-GSK10-90", "BT40-GSK10-90 (same name, different holder shape)"))
+
 
 class NumberingTests(unittest.TestCase):
     def setUp(self):
@@ -179,6 +186,15 @@ class NumberingTests(unittest.TestCase):
         self.assertEqual(c["new"]["number"], 3)
         kinds = {x["kind"] for x in numbering.find_conflicts(doc, self.loaded)}
         self.assertIn("collides_with_loaded", kinds)
+
+    def test_collision_wording_for_unnamed_tools(self):
+        doc = [norm(raw_tool(dc=6, number=1, holder=HOLDER_B), "d0", first_use=0)]
+        loaded = [dict(t) for t in self.loaded]
+        for t in doc + loaded:
+            t["description"] = ""
+            t["type"] = ""
+        msg = [x["message"] for x in numbering.find_conflicts(doc, loaded) if x["kind"] == "collides_with_loaded"][0]
+        self.assertEqual(msg, "T1 here is a tool, but the machine has a different tool in T1")
 
     def test_pocket_warning(self):
         doc = [norm(raw_tool(dc=5), "d0", first_use=0)]
