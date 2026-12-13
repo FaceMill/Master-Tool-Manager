@@ -491,6 +491,7 @@ class Router:
             ch = changes.get(key)
             planned = ch["new"] if ch else cur
             warn = (" - " + ch["warning"]) if ch and ch.get("warning") else ""
+            over = bool(pockets and planned["number"] > pockets)   # never suggested
             lt = lib_by_key.get(r["loaded"]["key"]) if r["loaded"] else None
             physical = r["state"] in ("loaded", "loaded_differs")
             st = standard.get(key)
@@ -547,7 +548,7 @@ class Router:
                 opts.append({"id": "add_to_library", "label": "Add to machine library as %s%s" % (
                     pocket(planned["number"]) + label_t(planned)[len("T%d" % planned["number"]):], warn)})
                 opts.append(pick_add)
-                if not permanent(planned["number"]):
+                if not permanent(planned["number"]) and not over:
                     suggested = "add_to_library"
 
             # always: put the job's tool in the machine library at the job's own T-number
@@ -574,7 +575,8 @@ class Router:
                              "label": "Add to unloaded library as %s (a standard tool, not loaded)" % label_t(cur)})
             if ch:
                 opts.append({"id": "renumber", "label": "Renumber only, to %s%s" % (label_t(planned), warn)})
-                if suggested is None and r["state"] == "missing" and st is None and not permanent(planned["number"]):
+                if (suggested is None and r["state"] == "missing" and st is None and not permanent(planned["number"])
+                        and not over):
                     suggested = "renumber"
             opts = [dict(x) for x in opts if x is not None]     # pick_add is shared between rows
             if extra["elsewhere"]:
@@ -589,7 +591,7 @@ class Router:
                     elif x["id"] == "from_library":
                         x["label"] += "; %s keep%s the job's tool at %s" % (
                             who, "s" if len(extra["elsewhere"]) == 1 else "", label_t(cur))
-            opts = [dict(x, **self._short(x, lt, planned, cur, extra)) for x in opts if x is not None]
+            opts = [dict(x, **self._short(x, lt, planned, cur, extra, over)) for x in opts if x is not None]
             rows.append(dict(r, state=state, key=key, options=opts if len(opts) > 1 else [], suggested=suggested,
                              current=cur, numbers=planned, libNumbers=nums(lt) if lt else None, **extra))
         counts = {}
@@ -624,7 +626,7 @@ class Router:
                 "machine": m["name"], "unloaded": bool(unl_url), "freePockets": free}
 
     @staticmethod
-    def _short(o, lt, planned, cur, extra):
+    def _short(o, lt, planned, cur, extra, over=False):
         """A short dropdown label for a Job option; the full label says everything it does and
         is shown under the dropdown once chosen. risky: it overwrites, moves or removes a
         Permanent tool, or removes a tool from the machine library."""
@@ -642,6 +644,8 @@ class Router:
             "add_to_unloaded": "Add to unloaded library as T%d" % cur["number"],
             "renumber": "Renumber only, to T%d" % planned["number"],
         }.get(o["id"]) or o["label"]
+        if over and o["id"] in ("add_to_library", "renumber"):
+            short += " (above pocket count)"
         risky = "PERMANENT" in o["label"] or "removed from the machine library" in o["label"]
         return {"short": ("⚠ " if risky else "") + short, "risky": risky}
 
@@ -864,7 +868,7 @@ class Router:
     # ------------------------------------------------------------ replace
     def a_replaceSources(self, url=None):
         doc_tools, _ = document.doc_tools(self.cam())
-        out = {"doc": [tool_model.summary(t) for t in doc_tools], "lib": []}
+        out = {"doc": [dict(tool_model.summary(t), setups=t.get("setups") or []) for t in doc_tools], "lib": []}
         if url:
             out["lib"] = [tool_model.summary(t) for t in libraries.library_tools(url)]
         return out

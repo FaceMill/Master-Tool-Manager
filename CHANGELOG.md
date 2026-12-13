@@ -55,6 +55,19 @@ Simpler palette. No features removed.
   a warning action, and changing a pocket's Permanent/Job status confirms it.
 - Options that overwrite, move or unload a Permanent tool are labelled PERMANENT and never
   picked by Use suggestions.
+- From a second review with real data:
+  - Fixed: Compare printed "null" under an empty section (e.g. *Identical (0)*).
+  - Job tab: a job tool numbered into a pocket that holds another tool says so on its row
+    ("T2 in the machine holds …") instead of only in the folded number problems; "unload
+    first" lists pocket numbers, with the names on hover; a new number above the pocket
+    count says *(above pocket count)* and is never suggested; the machine's tool is named
+    only when its name differs; the Action dropdowns are one width.
+  - Machine tab: when tools sit above the pocket count and there's no unloaded library, the
+    note says where to choose one (there's no Unload without it).
+  - Replace a tool: the new tool starts unchosen and can't be the tool replaced; the setups
+    that use the tool start ticked; the stick-out is labelled.
+  - Renumber library starts on the machine's library. Compare's Where used buttons stay on
+    one line.
 - Layout, from a review at the palette's real width:
   - Machine tab: the pocket tables fit the palette (the Unload button was cut off), each
     tool shown on one cell with its diameter, stick-out and holder; the file count moved

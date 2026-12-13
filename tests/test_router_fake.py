@@ -265,6 +265,26 @@ class RouterFlows(unittest.TestCase):
         self.assertEqual(ids["3"][:3], ["leave", "from_library", "add_to_library"])
         self.assertIsNone(rows["3"]["suggested"])
 
+    def test_job_does_not_suggest_numbers_above_the_pocket_count(self):
+        m = self.r.settings.data["machines"][0]
+        self.r.settings.upsert_machine(dict(m, pockets=2))
+        row = self.job_rows()["2"]                                            # the 5 mm, planned as T3
+        self.assertEqual(row["numbers"]["number"], 3)
+        self.assertIsNone(row["suggested"])
+        shorts = {o["id"]: o["short"] for o in row["options"]}
+        self.assertEqual(shorts["add_to_library"], "Add to machine library as T3 (above pocket count)")
+        self.assertEqual(shorts["renumber"], "Renumber only, to T3 (above pocket count)")
+
+    def test_job_collision_names_the_tool_in_the_pocket(self):
+        c = [c for c in self.call("jobPlan")["conflicts"] if c["kind"] == "collides_with_loaded"][0]
+        self.assertEqual(c["keys"], ["doc:2"])
+        self.assertTrue(c["occupant"] and c["occupant"] in c["message"])
+
+    def test_replace_sources_say_which_setups_use_each_tool(self):
+        src = {t["key"]: t for t in self.call("replaceSources")["doc"]}
+        self.assertEqual(src["doc:2"]["setups"], ["Op1"])
+        self.assertEqual(src["doc:3"]["setups"], ["Op2"])
+
     def test_job_number_problems_leave_out_what_the_rows_show(self):
         # the 6 mm copies are T7/T9 here but T1 in the machine, and the 10 mm (other holder) is T2
         # in both: each row already shows the machine's tool, so only problems within the job stay
