@@ -11,19 +11,18 @@
     <div id="machine-line"></div>
   </header>
   <nav id="tabs">
-    <button data-tab="machines" class="active">Machines</button>
-    <button data-tab="reconcile">Reconcile</button>
-    <button data-tab="numbering">Numbering</button>
-    <button data-tab="sync">Sync</button>
-    <button data-tab="duplicates">Duplicates</button>
-    <button data-tab="replace">Replace</button>
-    <button data-tab="compare">Compare</button>
+    <button data-tab="job">Job</button>
+    <button data-tab="machine">Machine</button>
+    <button data-tab="tools">Tools</button>
     <button data-tab="locator">Where used</button>
-    <button data-tab="settings">Settings</button>
+    <button data-tab="settings" class="gear" title="Settings">⚙</button>
   </nav>
+  <div id="banners">
+    <div id="outdated" class="hidden"></div>
+    <div id="revert" class="hidden"></div>
+  </div>
+  <div id="result" class="hidden"></div>
   <main id="view"></main>
-  <div id="outdated" class="hidden"></div>
-  <div id="revert" class="hidden"></div>
   <div id="toast" class="hidden"></div>
   <script src="app.js"></script>
 </body>

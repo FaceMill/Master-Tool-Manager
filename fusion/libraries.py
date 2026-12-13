@@ -1,8 +1,10 @@
 """Tool libraries: list, load, back up and save (Local / Cloud / Hub / External / Fusion)."""
 
+import copy
 import datetime
 import os
 import re
+import time
 
 import adsk.cam
 import adsk.core
@@ -21,6 +23,19 @@ LOCATIONS = [
 ]
 
 _cache = None
+
+# Reading a Cloud library can take several seconds (1-9 s measured in Fusion,
+# Dec 2026), so previews reuse a recent read. Anything that writes reads fresh.
+CACHE_SECONDS = 60
+_tools_cache = {}
+
+
+def forget(url_str=None):
+    """Drop cached library reads (one library, or all)."""
+    if url_str is None:
+        _tools_cache.clear()
+    else:
+        _tools_cache.pop(url_str, None)
 
 
 def tool_libraries():
@@ -83,8 +98,17 @@ def load(url_str):
     return lib
 
 
-def library_tools(url_str, lib=None):
-    """(normalized tools, {key: index}) for a library; holders are skipped."""
+def library_tools(url_str, lib=None, cached=False):
+    """Normalized tools of a library; holders are skipped.
+
+    cached=True may return a read up to CACHE_SECONDS old: use it only for
+    previews, never to decide what to write.
+    """
+    if cached and lib is None:
+        hit = _tools_cache.get(url_str)
+        if hit and time.time() - hit[0] < CACHE_SECONDS:
+            return copy.deepcopy(hit[1])
+    fresh = lib is None
     lib = lib or load(url_str)
     tools = []
     for i in range(lib.count):
@@ -93,6 +117,8 @@ def library_tools(url_str, lib=None):
         if not raw:
             continue
         tools.append(tool_model.normalize(raw, key="lib:%d" % i, mtm_id=common.mtm_id(t)))
+    if fresh:
+        _tools_cache[url_str] = (time.time(), copy.deepcopy(tools))
     return tools
 
 
@@ -109,11 +135,13 @@ def backup(url_str, lib, backups_dir):
     return path
 
 
-def save(url_str, lib, backups_dir):
-    """Back up the stored library, then overwrite it with ``lib``."""
+def save(url_str, lib, backups_dir, backup_path=None):
+    """Back up the stored library (unless ``backup_path`` says it already is), then
+    overwrite it with ``lib``."""
     if is_readonly(url_str):
         raise RuntimeError("This library is read-only: " + url_str)
-    path = backup(url_str, load(url_str), backups_dir)
+    path = backup_path or backup(url_str, load(url_str), backups_dir)
+    forget(url_str)
     ok = tool_libraries().updateToolLibrary(_url(url_str), lib)
     if not ok:
         raise RuntimeError("Fusion refused to update the library (backup at %s)" % path)
@@ -134,7 +162,11 @@ def rebuild(url_str, backups_dir, transform=None, adds=(), tag_ids=True):
     ToolLibrary.item() returns a live object or a copy.
     """
     import uuid
+    if is_readonly(url_str):
+        raise RuntimeError("This library is read-only: " + url_str)
     src = load(url_str)
+    # back up now: transform may change src's tools if item() returns live objects
+    path = backup(url_str, src, backups_dir)
     new = adsk.cam.ToolLibrary.createEmpty()
     for i in range(src.count):
         t = src.item(i)
@@ -148,4 +180,4 @@ def rebuild(url_str, backups_dir, transform=None, adds=(), tag_ids=True):
         if tag_ids and not common.mtm_id(t):
             common.set_mtm_id(t, uuid.uuid4().hex)
         new.add(t)
-    return save(url_str, new, backups_dir)
+    return save(url_str, new, backups_dir, backup_path=path)

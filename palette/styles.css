@@ -12,7 +12,8 @@ label { display: inline-flex; gap: 4px; align-items: center; }
 select, input[type=text], input[type=number] { font-size: 12px; padding: 2px 4px; max-width: 100%; }
 button.btn { font-size: 12px; padding: 4px 10px; border: 1px solid #8796a8; border-radius: 3px; background: #fff; cursor: pointer; }
 button.btn.primary { background: #0a6fd6; border-color: #0a6fd6; color: #fff; }
-button.btn.small { padding: 1px 6px; font-size: 11px; }
+button.btn.small { padding: 3px 8px; font-size: 11px; }
+button.btn.danger { color: #a52a2a; border-color: #d9a0a0; }
 button.btn:disabled { opacity: .5; cursor: default; }
 table { border-collapse: collapse; width: 100%; background: #fff; margin: 4px 0 8px; }
 th, td { border-bottom: 1px solid #e3e6ea; padding: 3px 4px; text-align: left; vertical-align: top; }
@@ -20,8 +21,10 @@ th { background: #f0f2f5; font-weight: 600; position: sticky; top: 0; }
 td.num { text-align: right; white-space: nowrap; }
 tr.loaded td:first-child, .chip.loaded { border-left: 4px solid #2e9d44; }
 tr.loaded_differs td:first-child, tr.differs td:first-child, .chip.loaded_differs, .chip.differs { border-left: 4px solid #e48a00; }
-tr.near td:first-child, .chip.near { border-left: 4px solid #d4b000; }
+tr.near td:first-child, .chip.near { border-left: 4px solid #8e6bd1; }
 tr.missing td:first-child, .chip.missing, tr.only td:first-child { border-left: 4px solid #d0342c; }
+tr.unused td:first-child, .chip.unused { border-left: 4px solid #9aa3ad; }
+tr.standard td:first-child, .chip.standard { border-left: 4px solid #14a3a3; }
 tr.identical td:first-child { border-left: 4px solid #2e9d44; }
 .chip { display: inline-block; padding: 2px 6px; background: #fff; border: 1px solid #dde; margin: 2px; border-radius: 3px; }
 .diff { color: #a34b00; font-size: 11px; }
@@ -32,7 +35,26 @@ tr.identical td:first-child { border-left: 4px solid #2e9d44; }
 ul.plain { margin: 2px 0; padding-left: 16px; }
 #toast { position: fixed; left: 8px; right: 8px; bottom: 8px; padding: 8px 10px; background: #2b3a4a; color: #fff; border-radius: 4px; white-space: pre-wrap; }
 #toast.error { background: #a52a2a; }
-#outdated, #revert { position: fixed; right: 8px; top: 8px; background: #fff3cd; border: 1px solid #e0c060; padding: 4px 8px; border-radius: 4px; }
+#banners { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 10px; }
+#outdated, #revert { margin-top: 6px; background: #fff3cd; border: 1px solid #e0c060; padding: 4px 8px; border-radius: 4px; }
 .hidden { display: none; }
 .scroll { max-height: 340px; overflow: auto; }
-#revert { top: 44px; background: #e8f0fe; border-color: #8ab4f8; }
+#revert { background: #e8f0fe; border-color: #8ab4f8; }
+nav button.gear { margin-left: auto; font-size: 14px; padding: 2px 7px; }
+.seg { display: inline-flex; border: 1px solid #8796a8; border-radius: 3px; overflow: hidden; margin: 2px 0 8px; }
+.seg button { border: 0; border-right: 1px solid #c5ccd6; background: #fff; padding: 4px 9px; font-size: 12px; cursor: pointer; }
+.seg button:last-child { border-right: 0; }
+.seg button.active { background: #0a6fd6; color: #fff; }
+details > summary { cursor: pointer; }
+.job-actions { position: sticky; bottom: 0; background: #fafafa; border-top: 1px solid #dde; padding: 6px 0; margin-top: 6px; }
+table.job select { max-width: 230px; font-size: 11px; }
+tr.chosen td { background: #eef5ff; }
+#result { margin: 6px 10px 0; padding: 6px 28px 6px 8px; background: #fff; border: 1px solid #8ab4f8; border-left: 4px solid #0a6fd6; border-radius: 4px; white-space: pre-wrap; position: relative; }
+#result.error { border-color: #e0a0a0; border-left-color: #a52a2a; }
+#result .close { position: absolute; top: 2px; right: 4px; border: 0; background: none; cursor: pointer; font-size: 14px; color: #556; }
+.effect { font-size: 11px; color: #556; margin-top: 2px; max-width: 360px; }
+.effect.risky { color: #b00; font-weight: 600; }
+details.done { margin-top: 8px; }
+
+/* the Fusion machine a setup uses, next to its checkbox */
+.setup-machine { color: #666; font-size: 0.92em; }

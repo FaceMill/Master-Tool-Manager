@@ -100,24 +100,61 @@ def _preset_name(op):
 
 
 def _reassign(op, new_tool, preset_name=None):
-    """Give an operation a new tool, keeping its preset by name. Returns warning or None."""
+    """Give an operation a document tool, keeping its preset by name. Returns warning or None.
+
+    new_tool must be a document tool-library entry (DocumentToolLibrary.item). Seen in
+    Fusion (Dec 2026): assigning any other Tool gives the operation its own new copy,
+    and so does setting a preset taken from op.tool -- whose presets also often fail
+    with "Invalid transient tool". So the preset is taken from new_tool itself.
+    """
     preset_name = preset_name or _preset_name(op)
+    presets = []
+    if preset_name:
+        try:
+            # itemsByName treats * and ? as wildcards, so confirm the exact name.
+            presets = [p for p in new_tool.presets.itemsByName(preset_name)
+                       if p.name.lower() == preset_name.lower()]
+        except Exception:
+            presets = []
     op.tool = new_tool
     if not preset_name:
         return None
     current = _preset_name(op)
     if current and current.lower() == preset_name.lower():
         return None  # e.g. the built-in "Default Preset" of a tool without presets
-    try:
-        # itemsByName treats * and ? as wildcards, so confirm the exact name.
-        presets = [p for p in op.tool.presets.itemsByName(preset_name)
-                   if p.name.lower() == preset_name.lower()]
-        if presets:
+    if presets:
+        try:
             op.toolPreset = presets[0]
             return None
-    except Exception:
-        pass
+        except Exception:
+            pass
     return "%s: preset '%s' not found on the new tool; default preset used" % (op.name, preset_name)
+
+
+def _add_to_document(lib, tool):
+    """Add a tool to the document; return its document entry (or None if not added).
+
+    The entry is found by guid: Fusion doesn't always append. Seen in Fusion (Dec 2026), a
+    new entry went in next to copies of the same tool, so the last entry was another tool.
+    """
+    before = {_guid(lib.item(i)) for i in range(lib.count)}
+    lib.add(tool)
+    new = [lib.item(i) for i in range(lib.count) if _guid(lib.item(i)) not in before]
+    if len(new) == 1:
+        return new[0]
+    same = [t for t in new if _guid(t) == _guid(tool)]
+    return same[0] if same else None
+
+
+def _with_new_guid(tool):
+    """A copy of `tool` with a new guid (and the same MTM id)."""
+    d = json.loads(tool.toJson())
+    d["guid"] = "{%s}" % uuid.uuid4()
+    t = adsk.cam.Tool.createFromJson(json.dumps(d))
+    mid = common.mtm_id(tool)
+    if mid:
+        common.set_mtm_id(t, mid)
+    return t
 
 
 def _guid(tool):
@@ -138,15 +175,40 @@ def _remove_unused(lib, guids):
     return removed
 
 
-def replace_tools(cam, mapping, setup_names=None, remove_old=True, tag=True):
+def guids_of(cam, keys):
+    """{guid} of the document tools with these "doc:<index>" keys."""
+    lib = cam.documentToolLibrary
+    out = set()
+    for k in keys:
+        i = int(k.split(":", 1)[1])
+        if 0 <= i < lib.count:
+            out.add(_guid(lib.item(i)))
+    return out
+
+
+def keys_by_guid(cam):
+    """{guid: "doc:<index>"} for the document's tools now."""
+    lib = cam.documentToolLibrary
+    return {_guid(lib.item(i)): "doc:%d" % i for i in range(lib.count)}
+
+
+def remove_unused(cam, guids):
+    """Remove document tools with these guids that no operation uses. Returns the count."""
+    return _remove_unused(cam.documentToolLibrary, set(guids))
+
+
+def replace_tools(cam, mapping, setup_names=None, remove_old=True, tag=True, new_in_doc=False):
     """Move operations from old document tools to new tools.
 
     mapping: [(old doc key, new Tool)] -- new Tool may come from a library or the document.
+    new_in_doc: the new tools are already document tools (merging duplicates, or
+    replacing with another document tool), so they are never added again.
     Presets are kept by name. Old tools are removed when no operation uses them.
     """
     lib = cam.documentToolLibrary
     tools = {"doc:%d" % i: lib.item(i) for i in range(lib.count)}
     warnings, moved, old_guids = [], 0, set()
+    doc_guids, added = {_guid(t) for t in tools.values()}, {}
     for old_key, new_tool in mapping:
         old = tools.get(old_key)
         if old is None:
@@ -155,21 +217,78 @@ def replace_tools(cam, mapping, setup_names=None, remove_old=True, tag=True):
         if tag:
             mid = common.mtm_id(new_tool) or common.mtm_id(old) or uuid.uuid4().hex
             common.set_mtm_id(new_tool, mid)
-        ops = [adsk.cam.Operation.cast(o) for o in lib.operationsByTool(old)]
+        all_ops = [adsk.cam.Operation.cast(o) for o in lib.operationsByTool(old)]
+        ops = [op for op in all_ops if op is not None
+               and not (setup_names and op.parentSetup.name not in setup_names)]
+        if new_in_doc:
+            target = new_tool
+        elif not ops and all_ops:
+            # the old tool is only used outside the chosen setups: nothing moves, so don't
+            # add an unused copy of the new tool
+            target = None
+        else:
+            target = _document_entry(lib, new_tool, doc_guids, added)
         for op in ops:
-            if op is None:
-                continue
-            if setup_names and op.parentSetup.name not in setup_names:
-                continue
-            w = _reassign(op, new_tool)
+            w = _reassign(op, target)
             moved += 1
             if w:
                 warnings.append(w)
-        if not ops:
-            lib.add(new_tool)
         old_guids.add(_guid(old))
     removed = _remove_unused(lib, old_guids) if remove_old else 0
+    # Fusion moves an operation onto its own copy when given some presets, which can
+    # leave an entry added here unused
+    _remove_unused(lib, {_guid(e) for e in added.values()})
     return {"moved": moved, "removed": removed, "warnings": warnings}
+
+
+def split_tool(cam, key, setup_names):
+    """Give the operations of these setups their own copy of a document tool.
+
+    Used before renumbering a tool for one machine when setups on another machine use it
+    too: the copy keeps the current numbers and presets, the original is then free to
+    change. Adding the copy can shift "doc:<index>" keys (Fusion doesn't always append), so
+    callers should hold tools by guid across it (see keys_by_guid). Returns the number of
+    operations moved.
+    """
+    lib = cam.documentToolLibrary
+    i = int(key.split(":", 1)[1])
+    if not 0 <= i < lib.count:
+        return 0
+    old = lib.item(i)
+    ops = [adsk.cam.Operation.cast(o) for o in lib.operationsByTool(old)]
+    ops = [op for op in ops if op is not None and op.parentSetup.name in setup_names]
+    if not ops:
+        return 0
+    added = {}
+    copy = _document_entry(lib, _with_new_guid(old), {_guid(lib.item(j)) for j in range(lib.count)}, added)
+    for op in ops:
+        _reassign(op, copy)
+    # Fusion moves an operation onto its own copy for some presets, which can leave the
+    # entry added here unused
+    _remove_unused(lib, {_guid(e) for e in added.values()})
+    return len(ops)
+
+
+def _document_entry(lib, new_tool, doc_guids, added):
+    """The document entry to give operations for a tool from outside the document.
+
+    The tool is added once and every operation gets that entry: assigned directly, each
+    operation would get its own copy. Several old tools can map to the same library tool;
+    the entry added for the first is reused (Fusion refuses to add it twice: "Document
+    already contains tool"). A library tool can share its guid with a document tool (the
+    document's copy came from that library); added as is, Revert could not tell the two
+    apart and would keep the library's version, losing the document's presets (seen in
+    Fusion, Dec 2026). So it gets a guid of its own.
+    """
+    key = new_tool.toJson()
+    if key in added:
+        return added[key]
+    if _guid(new_tool) in doc_guids:
+        new_tool = _with_new_guid(new_tool)
+    entry = _add_to_document(lib, new_tool) or new_tool
+    doc_guids.add(_guid(entry))
+    added[key] = entry
+    return entry
 
 
 def outdated_operations(cam):
@@ -271,6 +390,7 @@ def restore(cam, snap, after=None):
     """
     lib = cam.documentToolLibrary
     warnings, restored, readded = [], 0, 0
+    readded_guids = set()
 
     want = {}
     for st in snap["tools"]:
@@ -300,6 +420,7 @@ def restore(cam, snap, after=None):
                 common.set_mtm_id(t, st["mtm_id"])
             lib.add(t)
             readded += 1
+            readded_guids.add(guid)
 
     live = _live_groups(lib)
     ops = _live_ops(cam)
@@ -318,6 +439,11 @@ def restore(cam, snap, after=None):
             moved += 1
             if w:
                 warnings.append(w)
+
+    # Fusion moves an operation onto its own copy when given some presets; a tool re-added
+    # only for such operations is then unused, and is removed
+    used_before = {so["tool"] for so in snap["ops"]}
+    _remove_unused(lib, readded_guids & used_before)
 
     removed = 0
     if after is not None:

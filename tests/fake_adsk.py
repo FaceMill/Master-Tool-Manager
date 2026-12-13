@@ -59,9 +59,15 @@ class Params:
         return iter([Param(self.tool, n) for n in PARAM_MAP])
 
 
+# Preset names that always move the operation onto its own copy of the tool, even when
+# taken from a document entry (seen in Fusion, Dec 2026, with a drilling preset).
+COPY_ON_PRESET = set()
+
+
 class Preset:
-    def __init__(self, name):
+    def __init__(self, name, from_doc_entry=False):
         self.name = name
+        self.from_doc_entry = from_doc_entry
 
 
 class Presets:
@@ -69,7 +75,7 @@ class Presets:
         self.tool = tool
 
     def itemsByName(self, name):
-        return [Preset(p["name"]) for p in self.tool.raw.get("start-values", {}).get("presets", [])
+        return [Preset(p["name"], self.tool.doc_entry) for p in self.tool.raw.get("start-values", {}).get("presets", [])
                 if p["name"].lower() == name.lower()]
 
 
@@ -77,6 +83,7 @@ class Tool:
     def __init__(self, raw, attrs=None):
         self.raw = copy.deepcopy(raw)
         self.attrs = dict(attrs or {})
+        self.doc_entry = False      # True only for DocumentToolLibrary.item() results
 
     def copy(self):
         return Tool(self.raw, self.attrs)
@@ -147,6 +154,20 @@ class DocumentToolLibrary(ToolLibrary):
         super().__init__(tools)
         self.cam = cam
 
+    def add(self, t):
+        if any(x.raw == t.raw and x.attrs == t.attrs for x in self.tools):
+            raise RuntimeError("3 : Document already contains tool")    # as Fusion does
+        # Fusion doesn't always append: seen in Fusion (Dec 2026), a new entry went in next to
+        # copies of the same tool, ahead of others. Inserting at the front catches code that
+        # takes the last entry, or relies on "doc:<index>" keys staying put across an add.
+        self.tools.insert(0, t.copy())
+        return True
+
+    def item(self, i):
+        t = self.tools[i].copy()
+        t.doc_entry = True
+        return t
+
     def operationsByTool(self, t):
         if not any(x.raw["guid"] == t.raw["guid"] for x in self.tools):
             raise RuntimeError("tool not in document")
@@ -160,9 +181,12 @@ class DocumentToolLibrary(ToolLibrary):
         raise RuntimeError("tool not in document")
 
     def adopt(self, t):
-        for x in self.tools:
-            if _same(x, t):
-                return x
+        """What Fusion does when a tool is assigned to an operation (seen in Fusion,
+        Dec 2026): a document entry is reused; any other Tool becomes a new copy."""
+        if t.doc_entry:
+            for x in self.tools:
+                if x.raw["guid"] == t.raw["guid"]:
+                    return x
         n = t.copy()
         n.raw["guid"] = "{%s}" % uuid.uuid4()
         self.tools.append(n)
@@ -211,6 +235,14 @@ class Operation:
 
     @toolPreset.setter
     def toolPreset(self, p):
+        if not p.from_doc_entry or p.name in COPY_ON_PRESET:
+            # a preset taken from a transient tool (e.g. op.tool) moves the operation
+            # onto a new copy of the tool, as Fusion does
+            cur = next(t for t in self.cam.documentToolLibrary.tools if t.raw["guid"] == self.guid)
+            n = cur.copy()
+            n.raw["guid"] = "{%s}" % uuid.uuid4()
+            self.cam.documentToolLibrary.tools.append(n)
+            self.guid = n.raw["guid"]
         self._preset = p.name
 
 

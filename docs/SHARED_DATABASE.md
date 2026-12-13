@@ -74,23 +74,56 @@ free tiers.
 | Grows from one shop to several sites | Depends on the provider's pricing and availability |
 
 ### E. Store it in your Fusion hub
-Keep the index files (one per computer, as in A) in a hidden folder of a shared Fusion
-project, using the Fusion API's file upload and download.
+Two parts of Fusion's hub could hold shared data: **Hub tool libraries** for the
+loaded-tool libraries, and **ordinary files in a hub project** for everything else.
 
-| Pros | Cons |
+**Hub tool libraries** (Fusion's replacement for Cloud libraries) are a good home for each
+machine's loaded-tool library:
+- Every member of the hub sees the same library, and Autodesk says Hub libraries stop two
+  people overwriting each other's edits to the same tool. Old Cloud libraries let the last
+  save win.
+- The add-in needs no new storage code: a Hub library is just another library URL
+  (`hub://<hub>/<name>`). Checked on 11 Dec 2026: the API lists the Hub location
+  (`hub://` → `hub://PFI`) on this account, but **creating a library there through the API
+  failed** (`importToolLibrary` → "Failed to load library to import"; the same call works for
+  Local libraries). Hub libraries would have to be created in Fusion's Tool Library dialog;
+  whether the add-in can then update them is still untested.
+- The add-in's own tool tag (`MTM.id`) is stored in the tool's JSON, so it travels with the
+  library: a tag written by the add-in survived a library save and reload (tested on a
+  Local library).
+- Limits: they only hold tools; libraries have no field for other data; the API has no
+  event when a library changes (the add-in would re-read it); Hub libraries are not yet
+  enabled for every account.
+
+**Files in a hub project** could hold the settings (machines, offset rules,
+Permanent/Job status) as a small JSON file, uploaded with `DataFolder.uploadFile` and
+read back with `DataFile.download`:
+- Uses existing Autodesk accounts and project permissions; no other service.
+- Each upload creates a new version, which doubles as history. Edits are last-writer-wins,
+  so the add-in should check the file has not changed since it read it before uploading.
+- Upload is asynchronous and cannot run inside a command; there is no change event.
+
+**The where-used index is a poor fit** for either: a database file in the hub cannot be
+written by several computers at once. Each computer can upload its own index file (as in
+option A), but every update makes a new cloud version and syncing is slow.
+
+| Data | Fit |
 |---|---|
-| Uses existing Autodesk accounts and project permissions | Every update creates a new cloud version, which clutters the project |
-| No other service involved | Slow; downloading a file's contents through the API needs checking first |
-| | Not what Fusion projects are designed for |
+| Loaded-tool libraries | **Good**: use Hub tool libraries (Cloud libraries as a fallback) |
+| Machines, offset rules, Permanent/Job status | Fair: a JSON file in a hub project |
+| Where-used index | Poor: keep it per computer, or use option A, C or D |
 
 ## Recommendation
 
-1. **Build option A now.** It needs little code, has no running costs and works offline.
+1. **Put loaded-tool libraries in Hub tool libraries** where the account has them (option E).
+   This needs no new code if the add-in can update a Hub library created in Fusion; that
+   still needs testing (the API could not create one).
+2. **Build option A now** for settings and the index. It needs little code, has no running costs and works offline.
    It also covers both "one person, several computers" and small teams.
-2. Put the storage behind a small interface: read the index, write my index, read and
+3. Put the storage behind a small interface: read the index, write my index, read and
    write settings. Option C or D can then be added later without touching the rest of
    the add-in.
-3. Move to **C** or **D** only if you need immediate updates, many users, or several
+4. Move to **C** or **D** only if you need immediate updates, many users, or several
    sites. Choose **C** if data must stay on your premises; otherwise **D** is less work.
 
 ## Questions to settle before building

@@ -15,7 +15,7 @@ something goes wrong.
 2. [Key ideas](#2-key-ideas)
 3. [Set up a machine](#3-set-up-a-machine)
 4. [Everyday workflow: getting a job ready for a machine](#4-everyday-workflow-getting-a-job-ready-for-a-machine)
-5. [The tabs in detail](#5-the-tabs-in-detail)
+5. [The palette in detail](#5-the-palette-in-detail)
 6. [Offset (H/D) rules](#6-offset-hd-rules)
 7. [Undoing changes: Revert and backups](#7-undoing-changes-revert-and-backups)
 8. [Where used and indexing](#8-where-used-and-indexing)
@@ -54,6 +54,12 @@ In this library a tool's **T-number is its pocket**. It is a normal Fusion libra
 can still open and edit it in Fusion's own Tool Library dialog. Use a **Cloud** library if
 other people or computers need to see it.
 
+**The unloaded (standard) tools library** (optional). A second library per machine for the
+tools you keep for it that aren't in the changer right now, for example *"VF2 – Standard"*.
+Here a tool's T-number is its **home pocket**. Tools move between the two libraries rather
+than being deleted: unloading a tool moves it into the unloaded library, and loading a
+standard tool moves it back, into its home pocket if that is empty.
+
 **Same tool or not.** Fusion gives every copy of a tool its own internal ID, so the add-in
 decides whether two tools are the same by comparing them:
 1. Its own ID, which it stores on tools it has handled.
@@ -74,6 +80,9 @@ program first uses the tools. There are no reserved number ranges.
 - **Job**: can be swapped out. When a job needs room, the load plan suggests unloading
   Job tools first, least used first.
 
+The add-in never suggests overwriting, moving or unloading a Permanent tool. You can still
+choose to, and every such option says **PERMANENT** in capitals.
+
 ---
 
 ## 3. Set up a machine
@@ -82,11 +91,18 @@ program first uses the tools. There are no reserved number ranges.
    Tool Library). Make a new Local or Cloud library and add the tools currently in the
    machine, each with its pocket as the T-number. A quick way to start is to copy tools
    from an existing library or from a job that has just run.
-2. In the Tool Manager palette, open the **Machines** tab and click **Add machine**.
+2. Open the Tool Manager palette. The first time, it opens on the **Machine** tab with the
+   add-machine form. Later, use **Add machine** on the Machine tab.
 3. Fill in:
    - **Name**: for example *Haas VF2*.
    - **Loaded-tools library**: choose the library from step 1. Read-only libraries, such
-     as Fusion's samples, aren't listed.
+     as Fusion's samples, aren't listed. If you've just created it, click **↻ Refresh list**.
+   - **Unloaded (standard) tools library** (optional): an empty library for tools you keep
+     for this machine that aren't loaded. It must be a different library from the
+     loaded-tools library.
+   - **Fusion machine** (optional): the machine chosen in Fusion's setups that this machine
+     is, for example *HAAS Mini Mill*. The list shows the machines the open document's
+     setups use. When it's set, the Job tab ticks only the setups on that machine.
    - **Pockets**: the size of the tool changer. If the open document's setup has a machine
      with a tool count, a **Use …** button fills it in for you.
    - **Offsets (H/D)**: how this machine numbers length and diameter offsets. See
@@ -95,108 +111,159 @@ program first uses the tools. There are no reserved number ranges.
 5. In the pocket table, set each tool's **Status** to *Permanent* or *Job*.
 
 The header at the top of the palette always shows the active machine, its pocket count
-and its offset rule. If you have several machines, choose the active one on the Machines
+and its offset rule. If you have several machines, choose the active one on the Machine
 tab.
 
 ---
 
 ## 4. Everyday workflow: getting a job ready for a machine
 
-Open the job's document in the Manufacture workspace, then:
+Open the job's document in the Manufacture workspace. The palette opens on the **Job** tab
+and checks the document against the active machine straight away. It shows one table: every
+tool the job uses, its status, and an **Action** dropdown.
 
-1. **Reconcile.** Choose the setups you're about to run and click **Reconcile**. Each tool
-   is coloured:
-   - 🟢 **Loaded**: it's in the machine, exactly as programmed.
-   - 🟠 **Loaded, but differs**: it's in the machine, but something differs, such as the
-     number, offsets, description or presets. The differences are listed.
-   - 🟡 **Near**: the same cutter is loaded, but with a different holder or stick-out.
-   - 🔴 **Not loaded**.
+| Status | Meaning | Actions offered |
+|---|---|---|
+| 🟢 **In machine** | Loaded exactly as programmed | None needed |
+| 🟠 **In machine, details differ** | Loaded, but the number, offsets, description or presets differ (listed under the status) | **Use the machine's version** · **Update machine library from the job** · Renumber only |
+| 🟡 **Same cutter, different holder/stick-out** | The cutter is loaded, but in a different assembly | **Use the machine's T*n* instead** · **Add to machine library as T*n*** · Renumber only |
+| 🔵 **Standard tool, not loaded** | Not loaded, but it is in the machine's unloaded library | **Load standard tool as T*n*** · Renumber only |
+| 🔴 **Not in machine** | Not loaded | **Add to machine library as T*n*** · **Add to unloaded library** · Renumber only |
+| ⚪ **Not used by any operation** | In the document's tool list, but nothing cuts with it | **Remove from job** |
 
-   Underneath, the **load plan** shows how many pockets are free, which Job tools to
-   unload (least used first) and which pocket each missing tool should go in.
-2. **Fix the numbers.** Click **Renumber document to machine…**. This opens the Numbering
-   tab with a preview. Loaded tools take their pocket number, new tools take the next free
-   numbers, and H and D follow your machine's offset rule. Untick anything you don't want
-   changed, then click **Apply to document**.
-3. **Regenerate** if a banner says toolpaths are out of date. Renumbering alone doesn't
-   invalidate toolpaths, but changes to tool geometry do.
-4. **Update the loaded library** once the new tools are physically loaded. Go to
-   **Sync → Document → Library**, tick the new tools and click **Update library**. The
-   library is backed up first.
-5. Post as usual.
+Every tool the job uses also offers **Put in machine library as T*n***, where T*n* is the
+job's own number (unless the machine already has it there). Use it when the job is right and
+the machine should follow it. The option says what else changes:
+- *overwrites T*n* …*: another tool is in that pocket. It moves to the unloaded library if the
+  machine has one; otherwise it is removed (it stays in the backup).
+- *moves from T*m**: the same tool is in another pocket. That entry is removed, because one
+  tool can't be in two pockets.
+- *PERMANENT*: the pocket involved is marked Permanent.
+- *above the n pockets*: the number is higher than the machine's pocket count.
 
-If something looks wrong after an apply, click **Revert** at the top right. See
-[section 7](#7-undoing-changes-revert-and-backups).
+The dropdowns show short labels. Once you choose an option, the line under the dropdown
+says everything it will do. Options that overwrite, move or remove a tool in a Permanent
+pocket, or remove a tool from the machine library, start with ⚠ and their line is in red.
+
+Tools that already match the machine are folded under *n tool(s) already in the machine,
+nothing to do* below the table, so the tools that need a decision come first.
+
+1. Choose an action for each tool that needs one. Every dropdown starts on **Leave as is**.
+   Click **Use suggestions** to fill in the usual choice: *Use the machine's version* for
+   tools that differ, *Load standard tool* for standard tools, and *Add to machine library*
+   for other tools that aren't loaded. It never picks *Put in machine library as T*n**,
+   *Remove from job*, or anything marked PERMANENT.
+2. Click **Apply**. If any choice writes a library or is marked ⚠, a summary of those
+   changes asks you to confirm first. Everything you chose is then done in one go, and the
+   result (including backup files and any warnings) stays under the tabs until you close it
+   with ✕:
+   - **Use the machine's version** replaces the job's tool with the one in the loaded
+     library on every operation that uses it. Presets (feeds and speeds) are kept by name.
+   - **Update machine library from the job** writes the job's version over the library's,
+     keeping its pocket number.
+   - **Add to machine library as T*n*** adds the tool to the loaded library in the next free
+     pocket.
+   - **Add to machine library in a pocket you choose…** and **Load standard tool into a
+     pocket you choose…** show a second dropdown of the machine's empty pockets. Pockets
+     marked Permanent say so, and a pocket you've already picked for another tool says
+     which one. It starts on a standard tool's home pocket, or the job's own T-number, if
+     that pocket is empty. The job's tool is renumbered to match, with H/D set by the
+     machine's offset rule.
+   - **Put in machine library as T*n*** writes the job's tool into that pocket, as described
+     above. The job itself doesn't change.
+   - **Load standard tool as T*n*** moves the tool from the unloaded library into its home
+     pocket, or into the first empty pocket if home is taken (the option says so). It isn't
+     offered when every pocket is full.
+   - **Add to unloaded library** saves the job's tool as a new standard tool, with the job's
+     number as its home pocket. Nothing is loaded.
+   - **Remove from job** deletes an unused tool from the document's tool list. Click
+     **Select all unused** to mark every unused tool at once. Tools that operations use
+     can't be removed, only replaced.
+   - After any of these, the job's tool has the same T-number as its pocket in the machine,
+     so you never need to renumber separately. **Renumber only** is there for when you just
+     want the numbers fixed.
+3. **Regenerate** if a banner says toolpaths are out of date.
+4. Post as usual.
+
+Above the table, a line shows how many pockets are free and which Job tools to unload first
+(least used first), and any number problems. To check only some setups, open **Setups** and
+untick the others.
+
+**Setups on different machines.** A document can have setups on different machines, for
+example OP1 on a horizontal and OP2 on a mill. The Job tab checks one machine at a time:
+- Choose the machine with **Machine** at the top of the Job tab. When a document's setups
+  use more than one Fusion machine, each setup shows its machine, and a machine that isn't
+  linked yet asks once which Fusion machine it is (also settable on the machine form).
+- Only that machine's setups (and setups with no machine) are ticked. A line names the
+  setups left out; switch machine to check them.
+- A tool used by both machines' setups can't have two T-numbers. When a choice renumbers
+  it, the setups left out first get their own copy of the tool, keeping the old number
+  and their presets; the line under the dropdown says so. **Use the machine's version**
+  moves only the ticked setups' operations; the others keep the tool they have. Revert
+  undoes both.
+
+If two choices would put tools in the same pocket, or change the same library tool,
+nothing is applied and the message names both; change one, or apply them one at a time.
+
+Both libraries are backed up before every change. **Revert** (in the banner under the
+tabs) undoes the document side of an Apply. Library changes are restored from the backup;
+see [section 7](#7-undoing-changes-revert-and-backups).
+
+The Job tab refreshes after every change and when you switch documents. A library read in
+the last minute isn't read again; if you've just edited the loaded library in Fusion's Tool
+Library dialog, click **↻ Re-check**. If the library changed in a way that alters an
+option you chose, Apply is refused and asks you to Re-check.
 
 ---
 
-## 5. The tabs in detail
+## 5. The palette in detail
 
-### Machines
+The palette has four tabs (**Job**, **Machine**, **Tools** and **Where used**) and a **⚙**
+button for Settings.
+
+### Job
+See [section 4](#4-everyday-workflow-getting-a-job-ready-for-a-machine). Tools used only by
+unticked setups aren't listed. Your choices are kept while you
+stay on the same document, and cleared after Apply. Only one job tool can update a given
+library tool; if two match, merge them first in **Tools → Duplicates**.
+
+### Machine
 - The pocket table lists T-number, tool, diameter (Ø), stick-out, holder, **Status**
   (Permanent or Job) and **Files**, which is how many indexed files use the tool.
 - It also lists empty pockets, tools numbered above the pocket count, and numbers used
   twice in the library.
-- **Edit** changes the machine's settings, including its offset rule. **Refresh
-  libraries** re-reads the list of tool libraries after you create a new one in Fusion.
+- **Unload** (when the machine has an unloaded library) moves a tool to the unloaded
+  library, with its pocket as its home. A Permanent tool asks for confirmation in stronger
+  words.
+- **Standard tools, not loaded** lists the unloaded library by home pocket. **Load → T*n***
+  moves a tool back into its home pocket, or the first empty pocket if home is taken.
+  When every pocket is full it shows *No free pocket*: unload a tool first.
+- **Edit machine** changes the machine's settings, including its offset rule and unloaded
+  library.
 
-### Reconcile
-Compares the tools used by the chosen setups with the machine's loaded library, as
-described in [section 4](#4-everyday-workflow-getting-a-job-ready-for-a-machine). Tools
-that aren't used by any operation are ignored. **Number problems** lists conflicts, such
-as two different tools sharing a T-number, or a tool whose H/D break the machine's
-offset rule.
-
-### Numbering
-Choose **this document** or **a library**, then click **Preview**.
-- **This document:** with *Use <machine>'s loaded tool numbers* ticked, the document is
-  numbered to match the machine. With it unticked, tools are numbered 1, 2, 3… in the
-  order the program uses them.
-- **A library:** closes gaps, numbering the tools 1…n in their current order, and fixes
-  H/D that break the machine's rule.
-- The preview shows each change as old → new T/H/D, with the reason: *in machine*, *next
-  free*, *close gap* or *H/D only*. Nothing changes until you click **Apply**.
-- Library changes are refused if they would leave two tools with the same number.
-
-### Sync
-Choose a library (the active machine's loaded library by default). Matching tools are
-paired up.
-- **Library → Document:** replaces the document's tool with the library's version on
-  every operation that uses it. Each operation keeps its preset (feeds and speeds) by
-  name. If the new tool has no preset with that name, you're warned and the default
-  preset is used.
-- **Document → Library:** updates the matching library tool with the document's
-  version, or adds tools the library doesn't have. *Keep library T#* keeps the
-  library's numbering. Only one document tool can update a given library tool; if two
-  match, merge them first in Duplicates.
-
-### Duplicates
-Finds tools that are copies of the same tool in the document, or in a library. For each
-group, choose which copy to **Keep**. The others' operations move onto it, presets kept,
-and the unused copies are removed. In a library, the extra copies are simply removed
-(after a backup).
-
-### Replace
-Choose a tool in the document and a replacement from the document or any library, then
-choose the setups to apply it to. Operations move to the new tool and keep their presets.
-
-### Compare
-Compare any two of:
-- the active document
-- another open document
-- a tool library
-- a tool library JSON file
-- an earlier version of the active document (see
-  [section 8](#8-where-used-and-indexing))
-
-Results are grouped as *Only in A*, *Only in B*, *In both, with differences* (each
-differing field is shown) and *Identical*. The palette remembers your last choice for
-each document.
+### Tools
+Less frequent jobs, chosen with the buttons at the top:
+- **Duplicates:** finds tools that are copies of the same tool, in the document or in a
+  library. For each group, choose which copy to **Keep**. The others' operations move onto
+  it, presets kept, and the unused copies are removed. In a library, the extra copies are
+  simply removed (after a backup). A group of copies with different T-numbers used on different machines
+  starts unticked: they're usually kept apart on purpose, one per machine.
+- **Replace a tool:** choose a tool in the document and a replacement from the document or
+  any library, then choose the setups to apply it to. Operations move to the new tool and
+  keep their presets.
+- **Compare:** compare any two of the active document, another open document, a tool
+  library, a tool library JSON file, or an earlier version of the active document (see
+  [section 8](#8-where-used-and-indexing)). Results are grouped as *Only in A*, *Only in
+  B*, *In both, with differences* (each differing field is shown) and *Identical*. The
+  palette remembers your last choice for each document.
+- **Renumber library:** closes gaps, numbering a library's tools 1…n in their current
+  order, and fixes H/D that break the machine's rule. Changes are refused if they would
+  leave two tools with the same number.
 
 ### Where used
 See [section 8](#8-where-used-and-indexing).
 
-### Settings
+### ⚙ Settings
 See [section 9](#9-settings).
 
 ---
@@ -204,7 +271,7 @@ See [section 9](#9-settings).
 ## 6. Offset (H/D) rules
 
 Machines differ in how they number tool length (H) and diameter (D) offsets, so each
-machine has its own rule. Set it in **Machines → Edit machine → Offsets (H/D)**.
+machine has its own rule. Set it in **Machine → Edit machine → Offsets (H/D)**.
 
 | Rule | When renumbering | What gets flagged |
 |---|---|---|
@@ -226,7 +293,7 @@ behaves.
 ## 7. Undoing changes: Revert and backups
 
 **Document changes** (renumber, sync to document, merge duplicates, replace) can be undone
-with the **Revert** button that appears at the top right after each change.
+with the **Revert** button that appears in the banner under the tabs after each change.
 
 - **Don't use Ctrl+Z / Cmd+Z for these changes.** Fusion records each tool update as a
   separate undo step, and its Undo puts the operations back but not the document's tool
@@ -253,8 +320,9 @@ Backups are kept here:
 **Where used** answers "which of our files use this tool?". It reads from an **index**
 that the add-in builds from your Fusion files.
 
-- **Choose projects:** on the Where used tab, under *Projects to scan*, tick the projects
-  to include.
+- **Choose projects:** on the Where used tab, open the **Index** section (it's open
+  already until something has been indexed) and, under *Projects to scan*, tick the
+  projects to include.
 - **Save & index changed files** saves your choice and scans the chosen projects. Each
   file that changed since the last scan is opened hidden, read, and closed again; nothing
   is modified or saved. Unchanged files are skipped, so later scans are quick. A progress
@@ -265,7 +333,7 @@ that the add-in builds from your Fusion files.
 - Every time you **save** a document while the add-in is running, it's indexed
   automatically.
 
-On the Machines tab, the **Files** column comes from the index, and so does the
+On the Machine tab, the **Files** column comes from the index, and so does the
 least-used order in the load plan. A **Where used** button next to a tool lists the files
 that use it, with their setups, operation counts and T-numbers, and an **Open** button.
 
@@ -278,15 +346,19 @@ that have a snapshot; versions saved before you installed the add-in are greyed 
 
 ## 9. Settings
 
+Click **⚙** at the right of the tabs. **Back** returns to where you were.
+
 - **Holder and length below holder must match:** when ticked (the default), tools in
   different holders or with different stick-out are different tools. Untick it to match
   on the cutter alone.
 - **Stick-out tolerance (mm):** how close two stick-outs must be to count as equal
   (default 0.05 mm).
+
+Under **Advanced**:
 - **Fall back to matching by description:** allows matching on the description when
   nothing else matches.
 - **Report T/H/D number differences:** when unticked, numbering differences aren't listed
-  as differences in Sync, Reconcile and Compare.
+  as differences in Job and Compare.
 - **Without a machine: length and diameter offsets follow the T number:** the offset rule
   used when no machine is involved, and by machines saved before they had their own rule.
 
@@ -321,9 +393,9 @@ comparing versions.
 | The add-in doesn't appear in Scripts and Add-Ins, or won't run | Check the folder is named exactly `Master Tool Manager` and contains `Master Tool Manager.py` and `Master Tool Manager.manifest`. |
 | No **Tool Manager** button | It's in the **Manufacture** workspace under **Manage**. Make sure the add-in is running. |
 | "Open a document that has Manufacture setups first" | The active document has no CAM setups. Open the job, or switch to the right document tab. |
-| A new library doesn't appear in the list | Click **Refresh libraries** on the Machines tab. |
-| Revert says the document changed | Something was edited after the last change, so Revert won't run. Fix the remaining differences by hand, or run Numbering or Sync again. |
-| "Only one document tool can update each library tool" | Two document tools match the same library tool. Merge them on the Duplicates tab, or tick only one. |
+| A new library doesn't appear in the list | Click **↻ Refresh list** next to the library choice in the machine form. |
+| Revert says the document changed | Something was edited after the last change, so Revert won't run. Fix the remaining differences by hand, or use the Job tab's steps again. |
+| "Only one document tool can update each library tool" | Two document tools match the same library tool. Merge them in **Tools → Duplicates**, or tick only one. |
 | An earlier version is greyed out in Compare | No snapshot exists for that version. Snapshots are taken when a file is saved or indexed while the add-in is running. |
 | "The document is still uploading" | The file was just saved for the first time. Wait a few seconds and try again. |
 | Posted code still shows the old H or D | Your post-processor may force H/D from the T-number. Check its properties and your machine's offset rule. |
@@ -342,7 +414,7 @@ the index are stored on each computer for now. Options for a shared database are
 considered; see `docs/SHARED_DATABASE.md`.
 
 **Does it work with Fusion's own Renumber command?**
-You don't need both. The Numbering tab numbers tools in the order the program uses them
+You don't need both. The Job tab numbers tools in the order the program uses them
 and respects what's loaded in the machine, which Fusion's Renumber doesn't.
 
 **Will it overwrite tools in Fusion's sample libraries?**
