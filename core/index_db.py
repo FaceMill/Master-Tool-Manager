@@ -115,18 +115,30 @@ class IndexDB:
             args.append(cutter_key)
         if not conds:
             return []
-        sql = ("SELECT f.file_id, f.name, f.path, f.project, f.version, "
-               "GROUP_CONCAT(DISTINCT u.setup) AS setups, COUNT(*) AS ops, "
-               "GROUP_CONCAT(DISTINCT u.number) AS numbers "
-               "FROM usage u JOIN files f ON f.file_id=u.file_id WHERE (" + " OR ".join(conds) + ") "
+        where = " OR ".join(conds)
+        sql = ("SELECT f.file_id, f.name, f.path, f.project, f.version, COUNT(*) AS ops "
+               "FROM usage u JOIN files f ON f.file_id=u.file_id WHERE (" + where + ") "
                "GROUP BY f.file_id ORDER BY f.project, f.path, f.name")
-        return [dict(r) for r in self.conn.execute(sql, args)]
+        out = [dict(r) for r in self.conn.execute(sql, args)]
+        # setups and T-numbers per file, listed with ", " (GROUP_CONCAT DISTINCT can't set one)
+        setups, numbers = {}, {}
+        for r in self.conn.execute("SELECT DISTINCT u.file_id, u.setup, u.number FROM usage u WHERE ("
+                                   + where + ") ORDER BY u.setup, u.number", args):
+            if r["setup"] is not None and r["setup"] not in setups.setdefault(r["file_id"], []):
+                setups[r["file_id"]].append(r["setup"])
+            if r["number"] is not None and r["number"] not in numbers.setdefault(r["file_id"], []):
+                numbers[r["file_id"]].append(r["number"])
+        for f in out:
+            f["setups"] = ", ".join(setups.get(f["file_id"], []))
+            f["numbers"] = ", ".join(str(n) for n in sorted(numbers.get(f["file_id"], [])))
+        return out
 
-    def usage_counts(self):
-        """{assembly_key: number of files using it}"""
+    def usage_counts(self, key="assembly_key"):
+        """{assembly_key (or cutter_key): number of files using it}"""
+        assert key in ("assembly_key", "cutter_key")
         rows = self.conn.execute(
-            "SELECT assembly_key, COUNT(DISTINCT file_id) AS n FROM usage GROUP BY assembly_key")
-        return {r["assembly_key"]: r["n"] for r in rows}
+            "SELECT %s AS k, COUNT(DISTINCT file_id) AS n FROM usage GROUP BY %s" % (key, key))
+        return {r["k"]: r["n"] for r in rows}
 
     def stats(self):
         f = self.conn.execute("SELECT COUNT(*) AS n, MAX(indexed_at) AS t FROM files").fetchone()

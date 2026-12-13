@@ -103,8 +103,8 @@ choose to, and every such option says **PERMANENT** in capitals.
    - **Fusion machine** (optional): the machine chosen in Fusion's setups that this machine
      is, for example *HAAS Mini Mill*. The list shows the machines the open document's
      setups use. When it's set, the Job tab ticks only the setups on that machine.
-   - **Pockets**: the size of the tool changer. If the open document's setup has a machine
-     with a tool count, a **Use …** button fills it in for you.
+   - **Pockets**: the size of the tool changer. Choosing a Fusion machine with a tool count
+     fills it in when it's empty; when it's different, a **Use *n* (from …)** button offers it.
    - **Offsets (H/D)**: how this machine numbers length and diameter offsets. See
      [section 6](#6-offset-hd-rules).
 4. Click **Save**.
@@ -149,7 +149,8 @@ Tools that already match the machine are folded under *n tool(s) already in the 
 nothing to do* below the table, so the tools that need a decision come first.
 
 1. Choose an action for each tool that needs one. Every dropdown starts on **Leave as is**.
-   Click **Use suggestions** (above the Action column) to fill in the usual choice: *Use the machine's version* for
+   Click **Use suggestions** (above the Action column) to set every row to the usual choice,
+   or back to *Leave as is* where there's none: *Use the machine's version* for
    tools that differ, *Load standard tool* for standard tools, and *Add to machine library*
    for other tools that aren't loaded. It never picks *Put in machine library as T*n**,
    *Remove from job*, or anything marked PERMANENT.
@@ -235,6 +236,8 @@ library tool; if two match, merge them first in **Tools → Duplicates**.
 - The pocket table lists each tool (T-number, diameter, stick-out and holder), whether its
   pocket is **Permanent** or **Job**, and its buttons. **Where used (*n*)** shows how many
   indexed files use the tool: (0) means none do, and no number means it isn't known yet.
+  Like Where used, it counts files with the same holder and stick-out, or, when there are
+  none, files with the same cutter in any holder (the button's tooltip says which).
 - Above it: the empty pockets, as ranges (T11–T15), tools numbered above the pocket count,
   and numbers used twice in the library. Without an unloaded library there's no **Unload**;
   the line about tools above the pocket count says where to choose one.

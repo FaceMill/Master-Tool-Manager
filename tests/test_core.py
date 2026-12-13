@@ -255,7 +255,12 @@ class IndexTests(unittest.TestCase):
             hits = db.where_used(assembly_key=identity.assembly_key(t))
             self.assertEqual((len(hits), hits[0]["ops"]), (1, 2))
             self.assertEqual(db.usage_counts()[identity.assembly_key(t)], 1)
-            db.upsert_file("f1", "Part", "/Proj/Part", "Proj", 4, [])
+            db.upsert_file("f1", "Part", "/Proj/Part", "Proj", 4,
+                           [row, dict(row, setup="S2", number=7), dict(row, setup="S2", operation="Drill")])
+            hit = db.where_used(assembly_key=identity.assembly_key(t))[0]
+            self.assertEqual((hit["setups"], hit["numbers"], hit["ops"]), ("S1, S2", "1, 7", 3))
+            self.assertEqual(db.usage_counts("cutter_key")[identity.cutter_key(t)], 1)
+            db.upsert_file("f1", "Part", "/Proj/Part", "Proj", 5, [])
             self.assertEqual(db.where_used(assembly_key=identity.assembly_key(t)), [])
             db.close()
 
