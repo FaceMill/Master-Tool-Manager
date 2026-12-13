@@ -41,6 +41,12 @@ Simpler palette. No features removed.
 - Job tab: **Add to machine library in a pocket you choose…** and **Load standard tool into
   a pocket you choose…** add a second dropdown listing the machine's empty pockets. Apply is
   refused if the pocket is no longer empty, or if two tools pick the same pocket.
+- Setups on different machines: each machine can be linked to the Fusion machine its
+  setups use. The Job tab has a machine picker, labels each setup with its machine, and
+  ticks only the chosen machine's setups. Renumbering a tool that setups on another
+  machine also use first gives those setups their own copy at the old number; **Use the
+  machine's version** moves only the ticked setups. Tools → Duplicates leaves copies used
+  on different machines with different numbers unticked.
 - Job tab layout: short dropdown labels, with the full effect of the chosen option under
   it (in red for ⚠ risky options); tools with nothing to do are folded away; Apply asks to
   confirm library writes and risky changes; results stay under the tabs until closed
@@ -49,6 +55,11 @@ Simpler palette. No features removed.
   a warning action, and changing a pocket's Permanent/Job status confirms it.
 - Options that overwrite, move or unload a Permanent tool are labelled PERMANENT and never
   picked by Use suggestions.
+- Fixed: a tool added to the document could be taken for another one. Fusion doesn't
+  always add a tool at the end of the document's list, and operations being moved to the
+  new tool could go to a different tool (seen in Fusion when copying a spot drill: its
+  operations landed on an end mill). The new tool is now found by its ID. Affects Replace,
+  Sync to document, and the Job tab's "Use the machine's version".
 - Fixed: when the machine's version of a tool had the same internal ID as the job's (the
   job's tool was first copied from that library), Revert kept the machine's version and the
   job's own presets were lost. The machine's copy now gets an ID of its own. "Use the

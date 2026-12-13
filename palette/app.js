@@ -119,6 +119,13 @@ function machine() {
   return (s.machines || []).find((m) => m.id === s.active_machine) || (s.machines || [])[0] || null;
 }
 
+// the Fusion machines this document's setups use, plus the saved one
+function fusionMachineSelect(id, value, empty) {
+  const names = docMachineNames();
+  if (value && !names.includes(value)) names.push(value);
+  return h("select", { id }, h("option", { value: "" }, empty), names.map((n) => h("option", { value: n, selected: n === value }, n)));
+}
+
 function libSelect(id, value, { writableOnly = false, allowEmpty = true } = {}) {
   const libs = S.libraries.filter((l) => !writableOnly || !l.readonly);
   return h("select", { id },
@@ -127,11 +134,18 @@ function libSelect(id, value, { writableOnly = false, allowEmpty = true } = {}) 
       `${l.location}${l.folder ? "/" + l.folder : ""} / ${l.name}${l.readonly ? " (read-only)" : ""}`)));
 }
 
-function setupChecks(id) {
+// {setup name: Fusion machine name or null}
+const setupMachine = (s) => ((S.doc && S.doc.setupMachines) || {})[s] || null;
+// Fusion machines that setups in this document use
+const docMachineNames = () => [...new Set(((S.doc && S.doc.setups) || []).map(setupMachine).filter(Boolean))];
+
+function setupChecks(id, ticked) {
   const setups = (S.doc && S.doc.setups) || [];
+  const many = docMachineNames().length > 1;
   return h("div", { class: "row", id },
     h("span", { class: "muted" }, "Setups:"),
-    setups.map((s) => h("label", {}, h("input", { type: "checkbox", value: s, checked: true }), s)));
+    setups.map((s) => h("label", {}, h("input", { type: "checkbox", value: s, checked: !ticked || ticked.includes(s) }), s,
+      many ? h("span", { class: "setup-machine" }, " · " + (setupMachine(s) || "no machine")) : null)));
 }
 function checkedValues(id) {
   return [...document.querySelectorAll(`#${id} input[type=checkbox]:checked`)].map((c) => c.value);
@@ -202,6 +216,7 @@ async function onApplied(d) {
   const r = d.result || {};
   const parts = [];
   if (r.done && r.done.length) parts.push(`${r.done.length} tool(s) renumbered`);
+  if (r.split) parts.push(`${r.split} operation(s) in setups left out kept the old number on their own copy of the tool`);
   if (r.deleted) parts.push(`${r.deleted} unused tool(s) removed`);
   if (r.failed && r.failed.length) parts.push(`${r.failed.length} failed: ` + r.failed.map((f) => f.error).join("; "));
   if (r.moved !== undefined && r.restored === undefined) parts.push(`${r.moved} operation(s) updated, ${r.removed} old tool(s) removed`);
@@ -273,13 +288,16 @@ async function renderMachines() {
           }) }, "↻ Refresh list")),
       h("div", { class: "row" }, "Unloaded (standard) tools library ", libSelect("m-unlib", mm.unloaded_library_url, { writableOnly: true }),
         h("span", { class: "muted" }, " optional: tools you keep for this machine that are not in it now; their T-number is their home pocket")),
+      h("div", { class: "row" }, "Fusion machine ", fusionMachineSelect("m-fm", mm.fusion_machine, "— any —"),
+        h("span", { class: "muted" }, " optional: the Job tab ticks the setups that use it")),
       h("div", { class: "row" }, h("label", {}, "Pockets ", h("input", { type: "number", id: "m-pockets", min: 1, value: mm.pockets || "" })),
         docMachines.filter((x) => x.pockets).map((x) => h("button", { class: "btn small", onclick: () => { $("#m-pockets").value = x.pockets; } },
           `Use ${x.name} (${x.pockets})`))),
       offsetsForm(offsetsRule(mm.id ? mm : null)),
       h("div", { class: "row" },
         h("button", { class: "btn primary", onclick: (e) => busy(e.target, async () => {
-          const data = { name: $("#m-name").value.trim(), library_url: $("#m-lib").value, unloaded_library_url: $("#m-unlib").value, pockets: parseInt($("#m-pockets").value, 10) || null,
+          const data = { name: $("#m-name").value.trim(), library_url: $("#m-lib").value, unloaded_library_url: $("#m-unlib").value,
+            fusion_machine: $("#m-fm").value || null, pockets: parseInt($("#m-pockets").value, 10) || null,
             offsets: { mode: $("#m-offmode").value, h_add: parseInt($("#m-hadd").value, 10) || 0, d_add: parseInt($("#m-dadd").value, 10) || 0 } };
           if (mm.id) data.id = mm.id;
           if (!data.name || !data.library_url) throw new Error("Give the machine a name and choose its loaded-tools library.");
@@ -382,10 +400,24 @@ function renderJob() {
       h("button", { class: "btn small primary", onclick: () => go("machine") }, "Set up a machine")));
   }
   const all = S.doc.setups || [];
-  const setups = setupChecks("jb-setups");
-  // keep the user's unticked setups and chosen actions across refreshes of the same document
-  const off = S.jobOff && S.jobOff.doc === S.doc.name ? S.jobOff.names : [];
-  if (off.length < all.length) setups.querySelectorAll("input").forEach((c) => { if (off.includes(c.value)) c.checked = false; });
+  // the machine's own setups (and setups with no machine) when it is linked to a Fusion machine;
+  // the user's unticked setups are kept across refreshes of the same document and machine
+  const own = m.fusion_machine ? all.filter((s) => !setupMachine(s) || setupMachine(s) === m.fusion_machine) : all;
+  const kept = S.jobOff && S.jobOff.doc === S.doc.name && S.jobOff.machine === m.id ? S.jobOff.names : null;
+  const setups = setupChecks("jb-setups", kept ? all.filter((s) => !kept.includes(s)) : own);
+  const pickMachine = h("select", { title: "The machine to check the job against",
+    onchange: (e) => busy(null, async () => { S.settings = await call("setActiveMachine", { id: e.target.value }); renderHeader(); render(); }) },
+    (S.settings.machines || []).map((x) => h("option", { value: x.id, selected: x.id === m.id }, x.name)));
+  // which Fusion machine is this one? asked once, when the document's setups use several
+  const link = !m.fusion_machine && docMachineNames().length > 1 ? h("div", { class: "box" },
+    "Setups here use different machines. Which Fusion machine is ", h("b", {}, m.name), "? ",
+    fusionMachineSelect("jb-fm", null, "— choose —"), " ",
+    h("button", { class: "btn small", onclick: (e) => busy(e.target, async () => {
+      if (!$("#jb-fm").value) throw new Error("Choose the Fusion machine.");
+      S.settings = await call("linkFusionMachine", { machine_id: m.id, name: $("#jb-fm").value });
+      S.jobOff = null; render();
+    }) }, "Save")) : null;
+  const leftOut = h("div", { class: "muted" });
   if (!S.jobChoices || S.jobChoices.doc !== S.doc.name) S.jobChoices = { doc: S.doc.name, map: {} };
   const choices = S.jobChoices.map;
   const setupSum = h("summary", { class: "muted" }, `Setups: all ${all.length}`);
@@ -406,8 +438,19 @@ function renderJob() {
   };
   const load = () => fill(body, async () => {
     const sel = checkedValues("jb-setups");
-    S.jobOff = { doc: S.doc.name, names: all.filter((x) => !sel.includes(x)) };
-    setupSum.textContent = sel.length === all.length ? `Setups: all ${all.length}` : `Setups: ${sel.length} of ${all.length}`;
+    S.jobOff = { doc: S.doc.name, machine: m.id, names: all.filter((x) => !sel.includes(x)) };
+    const on = [...new Set(sel.map(setupMachine).filter(Boolean))];
+    setupSum.textContent = (sel.length === all.length ? `Setups: all ${all.length}` : `Setups: ${sel.length} of ${all.length}`) +
+      (on.length && docMachineNames().length > 1 ? ` (${on.join(", ")})` : "");
+    const other = all.filter((s) => !sel.includes(s) && setupMachine(s) && setupMachine(s) !== m.fusion_machine);
+    leftOut.textContent = other.length && m.fusion_machine ? other.map((s) => `${s} is on ${setupMachine(s)}`).join("; ") +
+      ": switch machine to check " + (other.length > 1 ? "them." : "it.") : "";
+    if (!sel.length) {
+      plan = null; updateFooter();
+      return h("div", { class: "box" }, m.fusion_machine && !own.length
+        ? `No setup in this document uses ${m.fusion_machine}. Choose another machine, or tick setups above.`
+        : "Tick at least one setup.");
+    }
     plan = await call("jobPlan", { machine_id: m.id, setups: sel });
     allUnused.disabled = !plan.rows.some((r) => r.state === "unused");
     updateFooter();
@@ -453,9 +496,9 @@ function renderJob() {
     render();
   }));
 
-  view(h("div", { class: "row" }, h("details", {}, setupSum, setups),
+  view(h("div", { class: "row" }, h("label", {}, "Machine ", pickMachine), h("details", {}, setupSum, setups),
       h("span", { style: "margin-left:auto" }, suggest, " ", allUnused, " ", recheck)),
-    body, h("div", { class: "job-actions" }, applyBtn));
+    link, leftOut, body, h("div", { class: "job-actions" }, applyBtn));
   load();
 }
 
@@ -633,7 +676,9 @@ function renderDuplicates() {
 function dupView(r, args) {
   if (!r.groups.length) return [h("div", { class: "box" }, "No duplicates found.")];
   const kids = r.groups.map((g, gi) => h("div", { class: "box", "data-g": gi },
-    h("label", {}, h("input", { type: "checkbox", class: "merge", checked: true }), h("b", {}, ` Merge ${g.tools.length} copies`)),
+    h("label", {}, h("input", { type: "checkbox", class: "merge", checked: !g.apart }), h("b", {}, ` Merge ${g.tools.length} copies`)),
+    g.apart ? h("div", { class: "muted" }, `Used on different machines (${g.apart.join(", ")}) with different T-numbers, ` +
+      "so each machine's setups keep their own. Merging gives them one number. Left unticked.") : null,
     h("table", {}, h("tr", {}, ["Keep", "Tool", "Ops", ""].map((x) => h("th", {}, x))),
       g.tools.map((t) => h("tr", {}, h("td", {}, h("input", { type: "radio", name: "keep" + gi, value: t.key, checked: t.key === g.survivor })),
         h("td", {}, toolCell(t)), h("td", { class: "num" }, fmt(t.ops)), h("td", {}, whereUsedBtn(t)))))));

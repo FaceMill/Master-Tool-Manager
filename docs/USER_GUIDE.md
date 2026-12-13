@@ -100,6 +100,9 @@ choose to, and every such option says **PERMANENT** in capitals.
    - **Unloaded (standard) tools library** (optional): an empty library for tools you keep
      for this machine that aren't loaded. It must be a different library from the
      loaded-tools library.
+   - **Fusion machine** (optional): the machine chosen in Fusion's setups that this machine
+     is, for example *HAAS Mini Mill*. The list shows the machines the open document's
+     setups use. When it's set, the Job tab ticks only the setups on that machine.
    - **Pockets**: the size of the tool changer. If the open document's setup has a machine
      with a tool count, a **Use …** button fills it in for you.
    - **Offsets (H/D)**: how this machine numbers length and diameter offsets. See
@@ -186,6 +189,19 @@ Above the table, a line shows how many pockets are free and which Job tools to u
 (least used first), and any number problems. To check only some setups, open **Setups** and
 untick the others.
 
+**Setups on different machines.** A document can have setups on different machines, for
+example OP1 on a horizontal and OP2 on a mill. The Job tab checks one machine at a time:
+- Choose the machine with **Machine** at the top of the Job tab. When a document's setups
+  use more than one Fusion machine, each setup shows its machine, and a machine that isn't
+  linked yet asks once which Fusion machine it is (also settable on the machine form).
+- Only that machine's setups (and setups with no machine) are ticked. A line names the
+  setups left out; switch machine to check them.
+- A tool used by both machines' setups can't have two T-numbers. When a choice renumbers
+  it, the setups left out first get their own copy of the tool, keeping the old number
+  and their presets; the line under the dropdown says so. **Use the machine's version**
+  moves only the ticked setups' operations; the others keep the tool they have. Revert
+  undoes both.
+
 If two choices would put tools in the same pocket, or change the same library tool,
 nothing is applied and the message names both; change one, or apply them one at a time.
 
@@ -230,7 +246,8 @@ Less frequent jobs, chosen with the buttons at the top:
 - **Duplicates:** finds tools that are copies of the same tool, in the document or in a
   library. For each group, choose which copy to **Keep**. The others' operations move onto
   it, presets kept, and the unused copies are removed. In a library, the extra copies are
-  simply removed (after a backup).
+  simply removed (after a backup). A group of copies with different T-numbers used on different machines
+  starts unticked: they're usually kept apart on purpose, one per machine.
 - **Replace a tool:** choose a tool in the document and a replacement from the document or
   any library, then choose the setups to apply it to. Operations move to the new tool and
   keep their presets.

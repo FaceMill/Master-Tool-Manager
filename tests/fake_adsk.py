@@ -157,7 +157,11 @@ class DocumentToolLibrary(ToolLibrary):
     def add(self, t):
         if any(x.raw == t.raw and x.attrs == t.attrs for x in self.tools):
             raise RuntimeError("3 : Document already contains tool")    # as Fusion does
-        return super().add(t)
+        # Fusion doesn't always append: seen in Fusion (Dec 2026), a new entry went in next to
+        # copies of the same tool, ahead of others. Inserting at the front catches code that
+        # takes the last entry, or relies on "doc:<index>" keys staying put across an add.
+        self.tools.insert(0, t.copy())
+        return True
 
     def item(self, i):
         t = self.tools[i].copy()

@@ -10,7 +10,8 @@ DEFAULTS = {
     "version": 1,
     "active_machine": None,
     # [{"id", "name", "library_url", "unloaded_library_url" (optional: standard tools not
-    #   loaded; their T-number is their home pocket), "pockets", "offsets",
+    #   loaded; their T-number is their home pocket), "fusion_machine" (optional: the
+    #   Fusion machine, "vendor model", whose setups this machine runs), "pockets", "offsets",
     #   "status": {"<T>": "permanent"|"job"}}]
     "machines": [],
     "match": {

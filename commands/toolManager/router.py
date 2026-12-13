@@ -23,6 +23,12 @@ class UserError(Exception):
     """An error message meant for the user (no traceback)."""
 
 
+# Job options that change the document tool's own numbers; setups left out of the job
+# get a copy of the tool first, keeping the old numbers
+RENUMBERS_DOC_TOOL = ("to_library", "add_to_library", "add_to_library_pick", "load_standard",
+                      "load_standard_pick", "renumber")
+
+
 class Router:
     def __init__(self, run_apply_command):
         self.settings = Settings()
@@ -88,10 +94,12 @@ class Router:
         cam = common.get_cam(doc) if doc else None
         self.note_version(doc)
         info = {"name": doc.name if doc else None, "hasCam": cam is not None,
-                "saved": bool(doc and doc.dataFile), "setups": [], "machines": [], "outdated": 0}
+                "saved": bool(doc and doc.dataFile), "setups": [], "machines": [], "setupMachines": {},
+                "outdated": 0}
         if cam:
             info["setups"] = document.setups(cam)
             info["machines"] = machines.machines_in_document(cam)
+            info["setupMachines"] = machines.setup_machines(cam)
             try:
                 info["outdated"] = len(document.outdated_operations(cam))
             except Exception:
@@ -156,6 +164,14 @@ class Router:
         if "offsets" in machine:
             machine = dict(machine, offsets=offsets.normalize(machine["offsets"]))
         self.settings.upsert_machine(machine)
+        return self.settings.data
+
+    def a_linkFusionMachine(self, machine_id, name):
+        """Record which Fusion machine's setups this machine runs (only that field changes)."""
+        m = self.settings.machine(machine_id)
+        if m is None:
+            raise UserError("Machine not found.")
+        self.settings.upsert_machine({"id": m["id"], "fusion_machine": name or None})
         return self.settings.data
 
     def a_deleteMachine(self, id):
@@ -421,6 +437,15 @@ class Router:
         by_number = {}
         for t in loaded:
             by_number.setdefault(t["number"], []).append(t)
+        # setups left out (e.g. on another machine) keep their own tool when the job's changes
+        chosen = set(setups) if setups else None
+        on_machine = machines.setup_machines(cam) if chosen else {}
+
+        def elsewhere(key):
+            if not chosen:
+                return []
+            return [{"setup": s, "machine": on_machine.get(s)}
+                    for s in doc_by_key[key].get("setups") or [] if s not in chosen]
 
         # job tools not in the machine that are standard tools (same assembly in the unloaded library)
         standard = {}
@@ -472,7 +497,8 @@ class Router:
             state = "standard" if st is not None else r["state"]
             opts = [{"id": "leave", "label": "Leave as is"}]
             suggested = None
-            extra = {"jobPocket": cur, "occupants": [], "movedFrom": None, "standard": None}
+            extra = {"jobPocket": cur, "occupants": [], "movedFrom": None, "standard": None,
+                     "elsewhere": elsewhere(key)}
 
             if st is not None and not readonly:
                 home = st["number"]
@@ -550,6 +576,19 @@ class Router:
                 opts.append({"id": "renumber", "label": "Renumber only, to %s%s" % (label_t(planned), warn)})
                 if suggested is None and r["state"] == "missing" and st is None and not permanent(planned["number"]):
                     suggested = "renumber"
+            opts = [dict(x) for x in opts if x is not None]     # pick_add is shared between rows
+            if extra["elsewhere"]:
+                who =", ".join(e["setup"] + (" (%s)" % e["machine"] if e["machine"] else "")
+                                for e in extra["elsewhere"])
+                same = {"to_library": lt is not None and nums(lt) == cur,
+                        "add_to_library": planned == cur, "renumber": planned == cur}
+                for x in opts:
+                    if x["id"] in RENUMBERS_DOC_TOOL and not same.get(x["id"]):
+                        x["label"] += "; %s keep%s its own copy at %s" % (
+                            who, "s" if len(extra["elsewhere"]) == 1 else "", label_t(cur))
+                    elif x["id"] == "from_library":
+                        x["label"] += "; %s keep%s the job's tool at %s" % (
+                            who, "s" if len(extra["elsewhere"]) == 1 else "", label_t(cur))
             opts = [dict(x, **self._short(x, lt, planned, cur, extra)) for x in opts if x is not None]
             rows.append(dict(r, state=state, key=key, options=opts if len(opts) > 1 else [], suggested=suggested,
                              current=cur, numbers=planned, libNumbers=nums(lt) if lt else None, **extra))
@@ -719,7 +758,9 @@ class Router:
                 target = r["current"]
                 U["adds"].append(self._doc_copy(objs[k], target))
             if target != r["current"]:
-                renum.append({"key": k, "description": r["tool"]["description"], "old": r["current"], "new": target})
+                renum.append({"key": k, "description": r["tool"]["description"], "old": r["current"], "new": target,
+                              # setups left out keep a copy of the tool at its old numbers
+                              "split": [e["setup"] for e in r.get("elsewhere") or []]})
         for lk, k in reads.items():
             if lk in writes:
                 raise UserError("%s is changed by one of your choices (%s) and used by another (%s). "
@@ -737,7 +778,8 @@ class Router:
             it["lib"] = self._shifted(it["lib"], L["drop"])
         queued = bool(renum or to_doc or remove)
         if queued:
-            self._queue("job", {"renumber": renum, "toDoc": {"url": url, "items": to_doc}, "remove": remove})
+            self._queue("job", {"renumber": renum, "toDoc": {"url": url, "items": to_doc}, "remove": remove,
+                                "setups": setups or None})
         return {"queued": queued, "library": library if (library["loaded"] or library["unloaded"]) else None}
 
     # ------------------------------------------------------------ loaded <-> unloaded (Machine tab)
@@ -776,8 +818,22 @@ class Router:
 
     # ------------------------------------------------------------ duplicates
     def a_duplicatesPreview(self, target="doc", url=None):
-        tools = document.doc_tools(self.cam())[0] if target == "doc" else libraries.library_tools(url)
-        return {"groups": duplicates.find_duplicates(tools, self.opts())}
+        if target != "doc":
+            return {"groups": duplicates.find_duplicates(libraries.library_tools(url), self.opts())}
+        cam = self.cam()
+        tools = document.doc_tools(cam)[0]
+        groups = duplicates.find_duplicates(tools, self.opts())
+        # copies with different numbers used on different machines are usually kept apart on
+        # purpose (each machine's setups have their own T-number): merging would give them one
+        on_machine = machines.setup_machines(cam)
+        by_key = {t["key"]: t for t in tools}
+        for g in groups:
+            used_on = sorted({on_machine.get(s) for t in g["tools"] for s in by_key[t["key"]].get("setups") or []}
+                             - {None})
+            numbers = {t["number"] for t in g["tools"]}
+            if len(used_on) > 1 and len(numbers) > 1:
+                g["apart"] = used_on
+        return {"groups": groups}
 
     def a_applyDuplicates(self, target, groups, url=None):
         """groups: [{survivor: key, others: [keys]}]"""
@@ -959,12 +1015,28 @@ class Router:
         elif kind == "job":
             # resolve removals to guids first: replacing tools shifts document indexes
             remove = document.guids_of(cam, p.get("remove") or [])
-            res = document.renumber(cam, p["renumber"])
+            # setups left out of the job keep their own copy of a tool being renumbered. Adding
+            # the copies can shift document indexes, so hold every tool by guid across it.
             td = p.get("toDoc") or {}
+            split = 0
+            if any(c.get("split") for c in p["renumber"]):
+                guid = {k: g for g, k in document.keys_by_guid(cam).items()}
+                for c in p["renumber"]:
+                    if c.get("split"):
+                        split += document.split_tool(cam, document.keys_by_guid(cam)[guid[c["key"]]], c["split"])
+                now = document.keys_by_guid(cam)
+                for c in p["renumber"]:
+                    c["key"] = now[guid[c["key"]]]
+                for it in td.get("items") or []:
+                    it["doc"] = now[guid[it["doc"]]]
+            res = document.renumber(cam, p["renumber"])
+            if split:
+                res["split"] = split
             if td.get("items"):
                 src = libraries.load(td["url"])
                 mapping = [(it["doc"], src.item(libraries.index_of(it["lib"]))) for it in td["items"]]
-                res.update(document.replace_tools(cam, mapping))
+                # only the job's setups move; the others keep the tool they have
+                res.update(document.replace_tools(cam, mapping, setup_names=p.get("setups")))
             if remove:
                 res["deleted"] = document.remove_unused(cam, remove)
         elif kind == "merge":

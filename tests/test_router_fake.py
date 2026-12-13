@@ -768,6 +768,88 @@ class RouterFlows(unittest.TestCase):
         self.assertEqual(t["files"], 1)
         self.assertEqual(len(self.call("whereUsed", asm=t["asm"])), 1)
 
+    # ---------------------------------------------------------------- setups on two machines
+    def two_machines(self, shared_guid=None, preset=None):
+        """Op1 on the Matsuura, Op2 on the HAAS; optionally an Op2 operation using a tool Op1 uses."""
+        def mach(vendor, model):
+            return types.SimpleNamespace(vendor=vendor, model=model, description=model, elements=[])
+        self.cam.setups[0].machine = mach("Matsuura", "H.Plus-300")
+        self.cam.setups[1].machine = mach("HAAS", "Mini Mill")
+        if shared_guid:
+            op = F.Operation(self.cam, "Chamfer", shared_guid, preset)
+            op.parentSetup = self.cam.setups[1]
+            self.cam.setups[1].allOperations.append(op)
+            return op
+
+    def test_doc_info_reports_each_setups_machine_and_links_a_machine(self):
+        self.two_machines()
+        doc = self.call("init")["doc"]
+        self.assertEqual(doc["setupMachines"], {"Op1": "Matsuura H.Plus-300", "Op2": "HAAS Mini Mill"})
+        m = self.r.settings.machine()
+        before = dict(m)
+        data = self.call("linkFusionMachine", machine_id=m["id"], name="Matsuura H.Plus-300")
+        saved = data["machines"][0]
+        self.assertEqual(saved["fusion_machine"], "Matsuura H.Plus-300")
+        self.assertEqual({k: v for k, v in saved.items() if k != "fusion_machine"}, before)
+
+    def test_renumbering_a_tool_other_setups_use_gives_them_a_copy(self):
+        op2 = self.two_machines("{doc-2}")                               # the 5 mm T1 is also used on the HAAS
+        rows = {r["key"]: r for r in self.call("jobPlan", setups=["Op1"])["rows"]}
+        row = rows["doc:2"]
+        self.assertEqual(row["elsewhere"], [{"setup": "Op2", "machine": "HAAS Mini Mill"}])
+        ren = next(o for o in row["options"] if o["id"] == "renumber")
+        self.assertIn("Op2 (HAAS Mini Mill) keeps its own copy at T1", ren["label"])
+        self.assertEqual(ren["short"], "Renumber only, to T3")
+        snap = [(t.raw["guid"], t.raw["post-process"]["number"]) for t in self.cam.documentToolLibrary.tools]
+        self.call("applyJob", choices={"doc:2": "renumber"}, setups=["Op1"], labels={"doc:2": ren["label"]})
+        self.assertEqual(self.applied[-1]["result"]["split"], 1)
+        face = self.ops[0]
+        self.assertEqual(face.guid, "{doc-2}")
+        self.assertEqual(face.tool.raw["post-process"]["number"], 3)      # the Matsuura's setup: renumbered
+        self.assertNotEqual(op2.guid, "{doc-2}")
+        self.assertEqual(op2.tool.raw["post-process"]["number"], 1)       # the HAAS's setup: its own copy, as was
+        self.assertEqual(op2.tool.raw["description"], face.tool.raw["description"])
+        self.call("revert")
+        self.assertEqual(op2.guid, "{doc-2}")
+        self.assertEqual([(t.raw["guid"], t.raw["post-process"]["number"]) for t in self.cam.documentToolLibrary.tools],
+                         snap)
+
+    def test_split_copy_keeps_the_presets(self):
+        op2 = self.two_machines("{doc-0}", "Alu")                         # the 6 mm T7, with preset Alu
+        ren = next(o for o in self.call("jobPlan", setups=["Op1"])["rows"] if o["key"] == "doc:0")
+        self.call("applyJob", choices={"doc:0": "renumber"}, setups=["Op1"])
+        self.assertNotEqual(op2.guid, "{doc-0}")
+        self.assertEqual(op2._preset, "Alu")
+        self.assertEqual(op2.tool.raw["post-process"]["number"], 7)
+        self.assertEqual(self.ops[1].tool.raw["post-process"]["number"], ren["numbers"]["number"])
+
+    def test_machines_version_moves_only_the_job_setups(self):
+        op2 = self.two_machines("{doc-0}", "Alu")
+        row = next(r for r in self.call("jobPlan", setups=["Op1"])["rows"] if r["key"] == "doc:0")
+        use = next(o for o in row["options"] if o["id"] == "from_library")
+        self.assertIn("Op2 (HAAS Mini Mill) keeps the job's tool at T7", use["label"])
+        self.call("applyJob", choices={"doc:0": "from_library"}, setups=["Op1"])
+        self.assertEqual(self.ops[1].tool.raw["post-process"]["number"], 1)  # Adaptive (Op1): the machine's T1
+        self.assertEqual(op2.guid, "{doc-0}")                                # Op2 keeps its tool
+        self.assertIn("{doc-0}", [t.raw["guid"] for t in self.cam.documentToolLibrary.tools])
+
+    def test_no_split_when_only_the_job_setups_use_the_tool(self):
+        self.two_machines()
+        row = next(r for r in self.call("jobPlan", setups=["Op1"])["rows"] if r["key"] == "doc:2")
+        self.assertEqual(row["elsewhere"], [])
+        self.assertNotIn("copy", next(o for o in row["options"] if o["id"] == "renumber")["label"])
+        n = self.cam.documentToolLibrary.count
+        self.call("applyJob", choices={"doc:2": "renumber"}, setups=["Op1"])
+        self.assertNotIn("split", self.applied[-1]["result"])
+        self.assertEqual(self.cam.documentToolLibrary.count, n)
+
+    def test_duplicates_on_different_machines_are_left_unticked(self):
+        g = self.call("duplicatesPreview", target="doc")["groups"][0]
+        self.assertNotIn("apart", g)
+        self.two_machines("{doc-1}", "Alu")                               # the T9 copy is also used on the HAAS
+        g = self.call("duplicatesPreview", target="doc")["groups"][0]
+        self.assertEqual(g["apart"], ["HAAS Mini Mill", "Matsuura H.Plus-300"])
+
 
 if __name__ == "__main__":
     unittest.main()
