@@ -187,6 +187,15 @@ class NumberingTests(unittest.TestCase):
         kinds = {x["kind"] for x in numbering.find_conflicts(doc, self.loaded)}
         self.assertIn("collides_with_loaded", kinds)
 
+    def test_collision_wording_for_unnamed_tools(self):
+        doc = [norm(raw_tool(dc=6, number=1, holder=HOLDER_B), "d0", first_use=0)]
+        loaded = [dict(t) for t in self.loaded]
+        for t in doc + loaded:
+            t["description"] = ""
+            t["type"] = ""
+        msg = [x["message"] for x in numbering.find_conflicts(doc, loaded) if x["kind"] == "collides_with_loaded"][0]
+        self.assertEqual(msg, "T1 here is a tool, but the machine has a different tool in T1")
+
     def test_pocket_warning(self):
         doc = [norm(raw_tool(dc=5), "d0", first_use=0)]
         c = numbering.plan_renumber(doc, self.loaded, pocket_count=2)[0]

@@ -232,7 +232,7 @@ library tool; if two match, merge them first in **Tools → Duplicates**.
 ### Machine
 - The pocket table lists each tool (T-number, diameter, stick-out and holder), whether its
   pocket is **Permanent** or **Job**, and its buttons. **Where used (*n*)** shows how many
-  indexed files use the tool.
+  indexed files use the tool: (0) means none do, and no number means it isn't known yet.
 - Above it: the empty pockets, as ranges (T11–T15), tools numbered above the pocket count,
   and numbers used twice in the library.
 - **Unload** (when the machine has an unloaded library) moves a tool to the unloaded

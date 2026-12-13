@@ -177,13 +177,13 @@ function toolCell(t) {
 // files: how many indexed files use the tool, when known
 function whereUsedBtn(t, files) {
   return h("button", { class: "btn small", title: files == null ? "Find the files that use this tool" : `Used in ${files} indexed file(s)`,
-    onclick: () => { S.locate = t; go("locator"); } }, files ? `Where used (${files})` : "Where used");
+    onclick: () => { S.locate = t; go("locator"); } }, files != null ? `Where used (${files})` : "Where used");
 }
 
 // pocket numbers as short ranges: "T2, T7, T11–T15"
 function pocketRanges(nums) {
   const out = [];
-  [...nums].sort((a, b) => a - b).forEach((n) => {
+  [...new Set(nums)].sort((a, b) => a - b).forEach((n) => {
     const last = out[out.length - 1];
     if (last && n === last[1] + 1) last[1] = n; else out.push([n, n]);
   });
@@ -353,7 +353,7 @@ async function renderMachines() {
   const r = await loadView(gen, () => call("machineView", { machine_id: m.id }), top);
   clearTimeout(slow);
   if (!r || stale(gen)) return;
-  {
+  await loadView(gen, async () => {   // a failure building the tables shows Retry too
     const notes = [];
     if (r.empty.length) notes.push(h("div", {}, `Empty pockets (${r.empty.length}): ${pocketRanges(r.empty)}`));
     if (r.over.length) notes.push(h("div", { class: "warn" }, `Above pocket count: ${pocketRanges(r.over)}`));
@@ -396,7 +396,7 @@ async function renderMachines() {
             h("option", { value: "job", selected: t.status !== "permanent" }, "Job"))),
           h("td", { class: "acts" }, whereUsedBtn(t, t.files), unloadBtn(t))))),
       standard);
-  }
+  }, top);
 }
 
 // ------------------------------------------------------------------ Job

@@ -277,6 +277,19 @@ class RouterFlows(unittest.TestCase):
         rec = {c["kind"] for c in self.call("reconcile")["conflicts"]}     # elsewhere they're still listed
         self.assertIn("collides_with_loaded", rec)
 
+    def test_job_collision_kept_when_the_row_points_at_another_pocket(self):
+        # the machine's 10 mm is now in T5 and an unrelated 8 mm sits in T2: the job's 10 mm
+        # (other holder) row points at T5, so the T2 collision is not shown by the row
+        self.libs.store[LIB_URL] = F.ToolLibrary([
+            F.Tool(raw_tool(dc=6, number=1, presets=("Alu", "Steel"))),
+            F.Tool(raw_tool(dc=8, number=2)),
+            F.Tool(raw_tool(dc=10, number=5)),
+        ])
+        plan = self.call("jobPlan")
+        row = {r["key"]: r for r in plan["rows"]}["doc:3"]
+        self.assertEqual(row["loaded"]["number"], 5)
+        self.assertIn(["doc:3"], [c["keys"] for c in plan["conflicts"] if c["kind"] == "collides_with_loaded"])
+
     def test_job_add_to_library_renumbers_job_tool_to_the_same_pocket(self):
         key = self.job_rows()["2"]["key"]
         res = self.call("applyJob", choices={key: "add_to_library"})

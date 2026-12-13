@@ -18,7 +18,7 @@ def _first_use_sort(t):
 
 
 def _name(t):
-    return t.get("description") or t.get("type") or "a tool"
+    return t.get("description") or t.get("type") or None
 
 
 def find_conflicts(doc_tools, loaded_tools=None, opts=None, pocket_count=None, offsets_rule=None):
@@ -60,8 +60,11 @@ def find_conflicts(doc_tools, loaded_tools=None, opts=None, pocket_count=None, o
             elif not (b is not None and p["physical"]) and a["number"] in loaded_numbers:
                 lt = loaded_numbers[a["number"]]
                 mine, theirs = _name(a), _name(lt)
-                if mine == theirs:      # same name: the holder, stick-out or cutter differs
+                if theirs is None:
+                    theirs = "a different tool"
+                elif mine == theirs:    # same name: the holder, stick-out or cutter differs
                     theirs = "a different " + theirs
+                mine = mine or "a tool"
                 out.append({"kind": "collides_with_loaded", "number": a["number"],
                             "message": "T%d here is %s, but the machine has %s in T%d" % (
                                 a["number"], mine, theirs, a["number"]),
